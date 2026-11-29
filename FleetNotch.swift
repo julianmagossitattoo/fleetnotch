@@ -197,7 +197,9 @@ struct Conta: Decodable {
     let id: String?; let rotulo: String; let pct: Int; let nivel: Int; let card: [String]; let janela: String?; let reset: String?; let limite: Bool?
     let ferramenta: String?; let app: String?; let semFonte: Bool?; let semLogin: Bool?
     var janelas: [String: Int]? = nil  // % de cada janela ("5h", "semana"), pras laterais do notch
-    var plano: String? = nil           // ferramenta sem % (Cursor): o plano, pras laterais
+    var plano: String? = nil           // ferramenta sem % (Cursor): o plano
+    var resets: [String: String]? = nil  // quando cada janela volta ("seg 00:00"), pro painel da barra
+    var visto: String? = nil             // há quanto tempo o dado de uso foi lido
 }
 struct Estado: Decodable {
     let barra: String; let pico: String?; let atualizado: String?; let painel: String?
@@ -3502,33 +3504,46 @@ func rotuloBarra(_ e: Estado) -> String {
 /// Barra de menus no modo das IAs (o padrão): o uso delas fica no item da barra, e por isso sai do notch.
 var iaNaBarra: Bool { (UserDefaults.standard.string(forKey: "barraTexto") ?? "ia") == "ia" }
 
-/// O item da barra no modo das IAs: o logo de cada conta e "5h 31% · 7d 50%" (só as janelas que a ferramenta tem; sem %,
-/// o plano); âmbar/vermelho acima dos limites de IA. Sem conta nenhuma: nil, e o item volta ao Mac mais exigido.
-func rotuloIA(_ e: Estado) -> NSAttributedString? {
+/// O item da barra no modo das IAs, desenhado como imagem: o logo de cada conta e, ao lado, o % de cada janela empilhado
+/// ("5h 31%" em cima, "7d 50%" embaixo); com uma janela só, uma linha maior; sem %, o plano ou "—". Cada linha fica
+/// âmbar/vermelho pelo limite de IA dos Ajustes. Empilhado, cada IA ocupa ~55 pt: cabe até ao lado do notch.
+/// Sem conta nenhuma: nil, e o item volta ao Mac mais exigido.
+func rotuloIA(_ e: Estado, limites: [Int]) -> NSImage? {
     let contas = e.contas ?? []
     guard iaNaBarra, !contas.isEmpty else { return nil }
-    let fonte = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
-    let r = NSMutableAttributedString()
-    for (i, c) in contas.enumerated() {
-        if i > 0 { r.append(NSAttributedString(string: "    ", attributes: [.font: fonte])) }
-        if let a = c.app, let img = iconeApp(a).copy() as? NSImage {
-            img.size = NSSize(width: 16, height: 16)
-            let anexo = NSTextAttachment()
-            anexo.image = img
-            anexo.bounds = CGRect(x: 0, y: -3.5, width: 16, height: 16)
-            r.append(NSAttributedString(attachment: anexo))
-            r.append(NSAttributedString(string: " ", attributes: [.font: fonte]))
-        }
-        let j = c.janelas ?? [:]
-        // Mac com notch: o que não cabe à direita do notch o macOS esconde (o item inteiro). Lá vai só o pior % de cada IA.
-        let partes = telaComNotch ? (j.values.max().map { ["\($0)%"] } ?? [])
-            : [j["5h"].map { "5h \($0)%" }, j["semana"].map { "7d \($0)%" }].compactMap { $0 }
-        let txt = c.semLogin == true ? t("sem login") : !partes.isEmpty ? partes.joined(separator: " · ")
-            : c.plano.map { $0.replacingOccurrences(of: "_", with: " ").capitalized } ?? "—"
-        let cor: NSColor = c.semLogin == true || c.nivel < 0 ? .secondaryLabelColor : c.nivel >= 2 ? Paleta.nsVermelho : c.nivel == 1 ? Paleta.nsAmbar : .labelColor
-        r.append(NSAttributedString(string: txt, attributes: [.font: fonte, .foregroundColor: cor]))
+    let alto = NSStatusBar.system.thickness
+    let grande = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular), pequena = NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .medium)
+    func cor(_ p: Int) -> NSColor {
+        limites.count == 2 && p >= limites[1] ? Paleta.nsVermelho : limites.count == 2 && p >= limites[0] ? Paleta.nsAmbar : .labelColor
     }
-    return r
+    var pecas: [(logo: NSImage?, linhas: [(String, NSColor)], largura: CGFloat)] = []
+    for c in contas {
+        let j = c.janelas ?? [:]
+        let linhas: [(String, NSColor)] = c.semLogin == true ? [(t("sem login"), .secondaryLabelColor)]
+            : j.isEmpty ? [(c.plano.map { $0.replacingOccurrences(of: "_", with: " ").capitalized } ?? "—", .secondaryLabelColor)]
+            : [("5h", j["5h"]), ("7d", j["semana"])].compactMap { k, v in v.map { ("\(k) \($0)%", cor($0)) } }
+        let f = linhas.count > 1 ? pequena : grande
+        let w = linhas.map { NSAttributedString(string: $0.0, attributes: [.font: f]).size().width }.max() ?? 0
+        let logo = c.app.map(iconeApp)
+        pecas.append((logo, linhas, (logo == nil ? 0 : 20) + ceil(w)))
+    }
+    let total = pecas.reduce(0) { $0 + $1.largura } + CGFloat(max(pecas.count - 1, 0)) * 10
+    let img = NSImage(size: NSSize(width: total, height: alto), flipped: false) { _ in
+        var x: CGFloat = 0
+        for p in pecas {
+            if let l = p.logo { l.draw(in: NSRect(x: x, y: ((alto - 16) / 2).rounded(), width: 16, height: 16)); x += 20 }
+            let f = p.linhas.count > 1 ? pequena : grande, h = ceil(f.ascender - f.descender)
+            var y = ((alto - h * CGFloat(p.linhas.count)) / 2).rounded() + h * CGFloat(p.linhas.count - 1)  // de cima pra baixo
+            for (s, c) in p.linhas {
+                NSAttributedString(string: s, attributes: [.font: f, .foregroundColor: c]).draw(at: NSPoint(x: x, y: y))
+                y -= h
+            }
+            x += p.largura - (p.logo == nil ? 0 : 20) + 10
+        }
+        return true
+    }
+    img.isTemplate = false
+    return img
 }
 
 #if !TESTE  // teste/config.sh compila o app com -D TESTE e o @main dele

@@ -263,6 +263,7 @@ struct AjustesView: View {
             AbaIA(store: store, a: a).tabItem { Label(t("IA"), systemImage: "sparkles") }.tag("ia")
             AbaAgentes(store: store, a: a).tabItem { Label(t("Agentes"), systemImage: "person.2.wave.2") }.tag("agentes")
             AbaCopiados(store: store, copiados: modelo.copiados).tabItem { Label(t("Copiados"), systemImage: "doc.on.clipboard") }.tag("copiados")
+            AbaBackups(store: store).tabItem { Label(t("Backups"), systemImage: "externaldrive.badge.icloud") }.tag("backups")
         }
         .frame(width: 780, height: 580)
         .onAppear {
@@ -313,26 +314,6 @@ struct AbaGeral: View {
                     OpcoesAtalho(ligado: $store.c.aparencia.atalho, v: $store.c.visual)
                 }
                 Section {
-                    Toggle(t("Backups no Dropbox"), isOn: $store.c.sincronizacao.dropbox.ligado)
-                    if store.c.sincronizacao.dropbox.ligado {
-                        TextField(t("Pasta do Dropbox"), text: $store.c.sincronizacao.dropbox.pasta, prompt: Text(t("automática")))
-                        ForEach($store.c.sincronizacao.dropbox.backups) { $b in
-                            let id = b.id
-                            HStack {
-                                TextField(t("Nome"), text: $b.nome, prompt: Text(t("Nome"))).frame(width: 72)
-                                TextField(t("Pasta"), text: $b.caminho, prompt: Text(verbatim: "vps_backup"))
-                                TextField(t("Horas"), value: Binding(get: { b.horas }, set: { b.horas = max(0, $0) }), format: .number).frame(width: 40)
-                                Button { store.c.sincronizacao.dropbox.backups.removeAll { $0.id == id } } label: { Image(systemName: "minus.circle") }
-                                    .buttonStyle(.borderless).help(t("Remover"))
-                            }.labelsHidden()
-                        }
-                        Button(t("Adicionar pasta de backup")) { store.c.sincronizacao.dropbox.backups.append(CBackupDropbox()) }
-                    }
-                } header: { Text(t("Sincronização")) } footer: {
-                    Text(t("Só lê o nome e a data do item mais novo de cada pasta, dentro da pasta local do Dropbox. Horas: sem item novo há mais que isso, o notch acusa (0 = nunca)."))
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                Section {
                     Button(t("Abrir o assistente de configuração…"), action: assistente)
                     Text(store.c.demo ? t("Config: dados de demonstração") : t("Config: {0}", ConfigStore.arquivo.path.replacingOccurrences(of: NSHomeDirectory(), with: "~")))
                         .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
@@ -348,6 +329,53 @@ struct AbaGeral: View {
                 }.listStyle(.bordered(alternatesRowBackgrounds: true))
             }.padding(20)
         }
+    }
+}
+
+/// Backups que caem no Dropbox. Não tem login: o FleetNotch lê a pasta do Dropbox que o app dele já sincroniza neste Mac
+/// (só nome e data do item mais novo de cada pasta).
+struct AbaBackups: View {
+    @ObservedObject var store: ConfigStore
+    var body: some View {
+        let d = $store.c.sincronizacao.dropbox, achada = AbaBackups.pastaDropbox()
+        Form {
+            Section {
+                Toggle(t("Acompanhar backups no Dropbox"), isOn: d.ligado)
+                LabeledContent(t("Dropbox neste Mac")) {
+                    Text(achada.map { $0.replacingOccurrences(of: NSHomeDirectory(), with: "~") } ?? t("não encontrado")).foregroundStyle(achada == nil ? .orange : .secondary)
+                        .textSelection(.enabled)
+                }
+            } header: { Text(verbatim: "Dropbox") } footer: {
+                Text(t("Não precisa de login: o FleetNotch lê a pasta que o app do Dropbox já sincroniza neste Mac, só o nome e a data do item mais novo de cada pasta. Com o app do Dropbox fechado, a pasta para no tempo e atraso não é acusado."))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if store.c.sincronizacao.dropbox.ligado {
+                Section {
+                    TextField(t("Pasta do Dropbox"), text: d.pasta, prompt: Text(achada ?? t("automática")))
+                    ForEach(d.backups) { $b in
+                        let id = b.id
+                        HStack {
+                            TextField(t("Nome"), text: $b.nome, prompt: Text(t("Nome"))).frame(width: 90)
+                            TextField(t("Pasta"), text: $b.caminho, prompt: Text(verbatim: "vps_backup"))
+                            TextField(t("Horas"), value: Binding(get: { b.horas }, set: { b.horas = max(0, $0) }), format: .number).frame(width: 44)
+                            Button { store.c.sincronizacao.dropbox.backups.removeAll { $0.id == id } } label: { Image(systemName: "minus.circle") }
+                                .buttonStyle(.borderless).help(t("Remover"))
+                        }.labelsHidden()
+                    }
+                    Button(t("Adicionar pasta de backup")) { store.c.sincronizacao.dropbox.backups.append(CBackupDropbox()) }
+                } header: { Text(t("Pastas de backup")) } footer: {
+                    Text(t("Nome, pasta dentro do Dropbox e horas: sem item novo há mais que isso, o notch acusa (0 = nunca)."))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }.formStyle(.grouped)
+    }
+
+    /// A pasta local do Dropbox, do info.json que o app grava (conta pessoal; senão a de trabalho).
+    static func pastaDropbox() -> String? {
+        guard let d = try? Data(contentsOf: URL(fileURLWithPath: NSHomeDirectory() + "/.dropbox/info.json")),
+              let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return nil }
+        return ["personal", "business"].lazy.compactMap { (j[$0] as? [String: Any])?["path"] as? String }.first
     }
 }
 

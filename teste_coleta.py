@@ -25,6 +25,30 @@ print('ok card')
 import coleta, pergunta
 pergunta.logado = lambda prov, perfil=None: True  # o teste de login de verdade chama o CLI; aqui todo mundo está logado
 pergunta.anotado = lambda prov, perfil=None: 0      # e nenhuma pergunta viu token vencido
+import time
+# /usage do Claude Code: o parser com o texto real; e nos testes de conta o CLI de verdade nunca roda
+_usage = ('You are currently using your subscription\n\nCurrent session: 57% used · resets Nov 29 at 8:40pm (America/Sao_Paulo)\n'
+          'Current week (all models): 83% used · resets Nov 30 at 12am (America/Sao_Paulo)\n')
+_ag = 1795990000  # 29/11/2026 ~17h em São Paulo
+_u = coleta.le_usage(_usage, _ag)
+assert (_u['five_hour'][0], _u['seven_day'][0]) == (57.0, 83.0), _u
+assert time.strftime('%d/%m %H:%M', time.gmtime(_u['five_hour'][1])) == '29/11 23:40' and time.strftime('%d/%m %H:%M', time.gmtime(_u['seven_day'][1])) == '30/11 03:00', _u
+assert coleta._reset_claude('Jan 2 at 9am (America/Sao_Paulo)', _ag) > _ag + 30 * 86400  # virada do ano: o próximo janeiro
+assert coleta.le_usage('Current session: 5% used · resets amanhã', _ag)['five_hour'] == (5.0, _ag + 3600)  # data ilegível: 1 h
+assert coleta.le_usage('nada aqui', _ag) == {}
+import json as _j, threading as _th
+_run, _cl = pergunta.run_env, pergunta._cli
+pergunta._cli = lambda n: '/nao/existe/claude'
+pergunta.run_env = lambda *a, **k: (_th.Event().wait(0.3), (0, _j.dumps({'result': _usage}), ''))[1]  # CLI lento: 0,3 s
+_t0 = time.time()
+assert coleta.janela_claude_cli('', time.time()) == (None, {}) and time.time() - _t0 < 0.1  # o ciclo não espera o CLI
+for _x in _th.enumerate():
+    if _x is not _th.current_thread() and _x.daemon:
+        _x.join(2)
+assert coleta.janela_claude_cli('', time.time())[1]['seven_day'][0] == 83.0  # a thread terminou: o próximo ciclo já tem o uso
+pergunta.run_env, pergunta._cli = _run, _cl
+coleta.janela_claude_cli = lambda perfil, agora: (None, {})
+print('ok /usage')
 agora = 1_000_000
 # anel do Claude sem Orca: o statusline.py grava, o coletor lê do ~/.claude (conta com perfil vazio)
 import os, statusline, tempfile, time

@@ -292,6 +292,83 @@ def janela_claude(perfil):
     return d.get('ts'), {k: (v['used_percentage'], v['resets_at']) for k, v in d.get('rl', {}).items() if v}
 
 
+CLAUDE_USO = {}  # perfil → (quando perguntou, (visto, janelas)): o /usage do CLI roda no máximo a cada 5 min por conta
+CLAUDE_RODANDO = set()  # perfis com o /usage em andamento (uma thread por perfil)
+MESES = {m: i for i, m in enumerate(('jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'), 1)}
+
+
+def _reset_claude(txt, agora):
+    """'Nov 29 at 8:40pm (America/Sao_Paulo)' → epoch. O texto não traz ano: vale o primeiro que não ficou pra trás."""
+    import datetime
+    m = re.match(r'([A-Za-z]{3})[a-z]* (\d{1,2}) at (\d{1,2})(?::(\d\d))?\s*([ap]m)(?: \(([^)]+)\))?', (txt or '').strip(), re.I)
+    if not m or m.group(1).lower() not in MESES:
+        return None
+    hora = int(m.group(3)) % 12 + (12 if m.group(5).lower() == 'pm' else 0)
+    try:
+        from zoneinfo import ZoneInfo
+        fuso = ZoneInfo(m.group(6)) if m.group(6) else None
+    except Exception:  # fuso desconhecido: hora local deste Mac
+        fuso = None
+    ano = time.localtime(agora).tm_year
+    for a in (ano, ano + 1):
+        try:
+            ts = datetime.datetime(a, MESES[m.group(1).lower()], int(m.group(2)), hora, int(m.group(4) or 0), tzinfo=fuso).timestamp()
+        except ValueError:
+            return None
+        if ts > agora - 86400:
+            return int(ts)
+    return None
+
+
+def le_usage(texto, agora):
+    """O texto do /usage do Claude Code → {five_hour|seven_day: (%, reset)}. Reset ilegível: daqui a 1 h (o % vale; só a
+    data do reset fica aproximada)."""
+    jan = {}
+    for nome, rot in (('five_hour', r'Current session'), ('seven_day', r'Current week \(all models\)')):
+        m = re.search(rot + r': (\d+(?:\.\d+)?)% used(?: · resets ([^\n]+))?', texto or '')
+        if m:
+            jan[nome] = (float(m.group(1)), _reset_claude(m.group(2), agora) or int(agora + 3600))
+    return jan
+
+
+def janela_claude_cli(perfil, agora):
+    """Uso do plano pelo próprio Claude Code: `claude -p /usage`, um comando local que não chama o modelo (0 token) e não
+    passa credencial por aqui. Serve quando o statusline não roda (quem usa o app do Claude, não o CLI no terminal).
+    Nunca segura o ciclo: devolve o último resultado e, se ele tem mais de 5 min, pede outro numa thread (uma por perfil,
+    em paralelo); quando ela termina, o coletor publica na hora."""
+    quando, r = CLAUDE_USO.get(perfil, (0, (None, {})))
+    if agora - quando >= 300 and perfil not in CLAUDE_RODANDO:
+        CLAUDE_RODANDO.add(perfil)
+        threading.Thread(target=_usage_claude, args=(perfil,), daemon=True).start()
+    return r
+
+
+def _usage_claude(perfil):
+    """Sem hooks nem configurações do usuário, sem salvar sessão, sempre na mesma pasta de cache, até 15 s. Falhou: fica
+    o resultado anterior (o "visto há" mostra a idade) e a próxima tentativa só daqui a 5 min."""
+    import pergunta
+    try:
+        agora, jan = time.time(), {}
+        exe = pergunta._cli('claude')
+        if exe:
+            pasta = os.path.join(CM, 'claude-uso')
+            os.makedirs(pasta, exist_ok=True)
+            env = pergunta._env('claude-cli', perfil)
+            for k in ('ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL'):  # o uso que importa é o da assinatura, não o de uma chave de API
+                env.pop(k, None)
+            _, out, _ = pergunta.run_env([exe, '-p', '/usage', '--output-format', 'json', '--no-session-persistence',
+                                          '--setting-sources', 'project', '--strict-mcp-config'], env, pasta, '', timeout=15)
+            try:
+                jan = le_usage(json.loads(out).get('result'), agora)
+            except (ValueError, AttributeError):
+                jan = {}
+        CLAUDE_USO[perfil] = (agora, (int(agora), jan) if jan else CLAUDE_USO.get(perfil, (0, (None, {})))[1])
+        if jan:
+            ACORDA.set()
+    finally:
+        CLAUDE_RODANDO.discard(perfil)
+
+
 def janela_codex():
     """Último evento rate_limits que o Codex CLI gravou nas sessões (~/.codex e homes do Orca)."""
     arqs = glob.glob(os.path.expanduser('~/.codex/sessions/**/*.jsonl'), recursive=True) + \
@@ -374,7 +451,12 @@ def conta(c, agora=None):
     if login(c, agora) is False:  # sem login (ou login vencido): a UI mostra "sem login" e o clique abre o Orca pra entrar
         return dict(marca, pct=0, nivel=-1, card=[t('sem login')], semLogin=True)
     if fonte == 'claude-perfil':
-        visto, jan = janela_claude(c.get('perfil') or (c.get('uso') or {}).get('perfil'))
+        perfil = c.get('perfil') or (c.get('uso') or {}).get('perfil')
+        visto, jan = janela_claude(perfil)
+        if visto is None or agora - visto > 600:  # statusline parado (o app do Claude não roda statusline): pergunta ao CLI
+            v2, j2 = janela_claude_cli(perfil, agora)
+            if j2:
+                visto, jan = v2, j2
     elif fonte == 'codex-sessoes':
         visto, jan = janela_codex()
     elif fonte == 'grok-bot':
@@ -399,7 +481,9 @@ def conta(c, agora=None):
         L.append(t('visto há {0}', dur(int(agora - visto))))
     quando = time.localtime(reset)
     return dict(marca, pct=round(p), nivel=nv, card=L, janela=nome.get(k, k),
-                janelas={nome.get(j, j): round(v[0]) for j, v in jan.items()},  # cada janela, pro notch mostrar 5h e semana
+                janelas={nome.get(j, j): round(v[0]) for j, v in jan.items()},  # cada janela, pra barra e o painel
+                resets={nome.get(j, j): f"{DIAS[time.localtime(v[1]).tm_wday]} {time.strftime('%H:%M', time.localtime(v[1]))}" for j, v in jan.items()},
+                visto=dur(int(agora - visto)) if visto else None,
                 reset=f"{DIAS[quando.tm_wday]} {time.strftime('%H:%M', quando)}", limite=p >= 100)
 
 
