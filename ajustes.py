@@ -139,6 +139,10 @@ def ia_fontes(_):
     if glob.glob(os.path.expanduser('~/.codex/sessions/*')) or glob.glob(f'{ORCA}/codex-accounts/*/home/sessions/*'):
         r.append({'nome': 'ChatGPT', 'ferramenta': 'ChatGPT', 'fonte': 'codex-sessoes', 'perfil': '',
                   'app': ['/Applications/Codex.app', '/Applications/ChatGPT.app'], 'perguntar': 'codex-cli'})
+    if os.path.isdir(os.path.expanduser('~/Library/Application Support/Grok Bot/sand-client-persistence')):
+        r.append({'nome': 'Grok', 'ferramenta': 'Grok', 'fonte': 'grok-bot', 'perfil': '', 'app': ['/Applications/Grok Bot.app'], 'perguntar': ''})
+    if os.path.isdir('/Applications/Cursor.app'):
+        r.append({'nome': 'Cursor', 'ferramenta': 'Cursor', 'fonte': 'cursor', 'perfil': '', 'app': ['/Applications/Cursor.app'], 'perguntar': ''})
     return {'contas': r}
 
 

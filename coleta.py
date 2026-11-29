@@ -3,7 +3,7 @@
 (sonda_linux.sh) em paralelo, local ou por SSH, e imprime UMA linha JSON já formatada. O app Swift só desenha o que
 sai daqui. Tudo que é do usuário (máquinas, contas, agentes, limites) vem do config.json; segredo só no Keychain.
 Rodar no terminal pra depurar: python3 coleta.py --uma"""
-import calendar, glob, json, os, plistlib, re, signal, sys, threading, time, urllib.request
+import base64, calendar, glob, json, os, plistlib, re, signal, sqlite3, sys, threading, time, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 from comum import (CACHE, N_, _launchctl, _limpa, _novas, _rabo_curto, carregar, data_curta, decimal, dur, pct, run, t)
@@ -312,6 +312,46 @@ def janela_codex():
     return None, {}
 
 
+GROK = os.path.expanduser('~/Library/Application Support/Grok Bot/sand-client-persistence')
+CURSOR_DB = os.path.expanduser('~/Library/Application Support/Cursor/User/globalStorage/state.vscdb')
+
+
+def _b32(nome):
+    """Os arquivos do cache do Grok Bot têm o nome da chave em base32 minúsculo, sem '='."""
+    s = nome.upper()
+    try:
+        return base64.b32decode(s + '=' * (-len(s) % 8)).decode()
+    except (ValueError, UnicodeDecodeError):
+        return ''
+
+
+def janela_grok():
+    """Uso semanal do Grok Bot: o cache que o próprio app grava (weekly-usage.cache, só % e reset; sem credencial).
+    Mais de uma conta: vale a do arquivo mais novo."""
+    arqs = [f for f in glob.glob(f'{GROK}/*.blob') if _b32(os.path.basename(f)[:-5]).endswith('.weekly-usage.cache')]
+    for f in sorted(arqs, key=os.path.getmtime, reverse=True)[:1]:
+        try:
+            r = json.load(open(f))['value']['reading']
+            u = r['usage']
+            return int(r['readAtMs'] / 1000), {'seven_day': (float(u['percentUsed']), int(u['nextResetMs'] / 1000))}
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    return None, {}
+
+
+def plano_cursor():
+    """Plano do Cursor (pro, free…) no banco de estado do app, só leitura. O Cursor não guarda % de uso no disco."""
+    try:
+        con = sqlite3.connect(f'file:{urllib.request.pathname2url(CURSOR_DB)}?mode=ro', uri=True, timeout=1)
+        try:
+            v = con.execute("select value from ItemTable where key = 'cursorAuth/stripeMembershipType'").fetchone()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return None
+    return str(v[0]).strip('"') if v and v[0] else None
+
+
 LOGIN = {}  # (provedor, perfil) → (quando testou, logado): o teste de login roda no máximo a cada 5 min por conta
 
 
@@ -337,6 +377,11 @@ def conta(c, agora=None):
         visto, jan = janela_claude(c.get('perfil') or (c.get('uso') or {}).get('perfil'))
     elif fonte == 'codex-sessoes':
         visto, jan = janela_codex()
+    elif fonte == 'grok-bot':
+        visto, jan = janela_grok()
+    elif fonte == 'cursor':  # só o plano: % de uso o Cursor não deixa no disco
+        p = plano_cursor()
+        return dict(marca, pct=0, nivel=-1, card=([t('plano {0}', p)] if p else []) + [t('sem dado de uso')], semFonte=True, plano=p)
     else:  # ferramenta sem fonte local de uso: não inventa %
         return dict(marca, pct=0, nivel=-1, card=[t('sem dado de uso')], semFonte=True)
     jan = {k: v for k, v in jan.items() if v[1] > agora}  # janela que já resetou não vale mais
@@ -354,6 +399,7 @@ def conta(c, agora=None):
         L.append(t('visto há {0}', dur(int(agora - visto))))
     quando = time.localtime(reset)
     return dict(marca, pct=round(p), nivel=nv, card=L, janela=nome.get(k, k),
+                janelas={nome.get(j, j): round(v[0]) for j, v in jan.items()},  # cada janela, pro notch mostrar 5h e semana
                 reset=f"{DIAS[quando.tm_wday]} {time.strftime('%H:%M', quando)}", limite=p >= 100)
 
 
@@ -404,6 +450,44 @@ def drive(agora, app):
             'errosHora': len(erros), 'ultimoErro': {'quando': dur(int(agora - ult[0])), 'tipo': {'Download': 'download'}.get(ult[1], 'upload'),
                                                      'motivo': ult[2]} if ult else None,
             'estadoHa': dur(int(agora - DRIVE['quando'])) if DRIVE['quando'] else None}
+
+
+def _pasta_dropbox():
+    """Pasta local do Dropbox, do info.json que o próprio app grava (conta pessoal; senão a de trabalho)."""
+    try:
+        d = json.load(open(os.path.expanduser('~/.dropbox/info.json')))
+    except (OSError, ValueError):
+        return None
+    return next((d[k]['path'] for k in ('personal', 'business') if isinstance(d.get(k), dict) and d[k].get('path')), None)
+
+
+def dropbox(agora, app):
+    """Backups que caem no Dropbox: a data do item mais novo de cada pasta configurada, lida da pasta local (só nome e
+    data; arquivo só-online não é baixado). Com o app do Dropbox fechado a pasta local para no tempo: não acusa atraso."""
+    cfg = SCFG.get('dropbox') or {}
+    if not cfg.get('ligado'):
+        return None
+    raiz = os.path.expanduser(cfg.get('pasta') or _pasta_dropbox() or '')
+    raiz = os.path.realpath(raiz) if raiz and os.path.isdir(raiz) else None  # sem raiz válida, nenhuma pasta é lida
+    r = []
+    for b in cfg.get('backups') or []:
+        d = os.path.realpath(os.path.join(raiz, b.get('caminho') or '')) if raiz else None
+        ult, existe = None, False
+        if d and (d == raiz or d.startswith(raiz + os.sep)):  # absoluto, `..` ou link pra fora da raiz: não lê
+            try:
+                ult = max((e.stat().st_mtime for e in os.scandir(d) if not e.name.startswith(('.', 'Icon'))), default=None)
+                existe = True
+            except OSError:
+                pass
+        try:
+            horas = max(0, float(b.get('horas') or 0))  # 0 ou negativo = nunca acusa
+        except (TypeError, ValueError):
+            horas = 0
+        r.append({'id': b.get('id') or b.get('caminho') or '', 'nome': b.get('nome') or os.path.basename((b.get('caminho') or '').rstrip('/')),
+                  'existe': existe, 'ts': int(ult) if ult else None,
+                  'ultimo': {'hora': data_curta(ult), 'ha': dur(int(agora - ult))} if ult else None,
+                  'atrasado': bool(app and existe and horas and (ult is None or agora - ult > horas * 3600))})
+    return {'app': app, 'pasta': raiz is not None, 'backups': r}
 
 
 def rclone(agora, pids):
@@ -535,14 +619,16 @@ def sincronizacao(agora=None):
     ficaria sempre acesa e deixaria de dizer alguma coisa). nivel 1 = backup atrasado/com erro ou erro do Drive na
     última hora. resumo = a linha do card."""
     agora = agora or time.time()
-    _, out, _ = run(['pgrep', '-lx', 'rclone|Google Drive'], timeout=5)  # um processo só serve os dois (~3 ms)
+    _, out, _ = run(['pgrep', '-lx', 'rclone|Google Drive|Dropbox'], timeout=5)  # um processo só serve os três (~3 ms)
     vivos = [l.split(None, 1) for l in out.splitlines() if ' ' in l.strip()]
     dv = drive(agora, any(n.strip() == 'Google Drive' for _, n in vivos))
+    db = dropbox(agora, any(n.strip() == 'Dropbox' for _, n in vivos))
     rc, bk = rclone(agora, [p for p, n in vivos if n.strip() == 'rclone']), backups(agora)
     sobe = bool(rc) or any(b['estado'] == 'rodando' for b in bk) or bool(dv and (dv['subindo'] or dv['ativo']))
     seta = 'sobe' if sobe else 'desce' if dv and dv['baixando'] else None
     atras, erro = [b for b in bk if b['estado'] == 'atrasado'], [b for b in bk if b['estado'] == 'erro']
-    nivel = 1 if atras or erro or (dv and dv['errosHora']) else 0
+    atras_db = [b for b in db['backups'] if b['atrasado']] if db else []
+    nivel = 1 if atras or erro or atras_db or (dv and dv['errosHora']) else 0
     partes = [f"rclone {j['cmd']} {os.path.basename(j['origem'].rstrip('/')) or j['origem']} → {j['destino']}"
               + (f" · {j['progresso']['pct']}%" if j['progresso'] else f" · {t('há {0}', j['ha'])}") for j in rc]
     partes += [t('{0} rodando', b['nome']) for b in bk if b['estado'] == 'rodando']
@@ -559,16 +645,26 @@ def sincronizacao(agora=None):
                       t('{0} backups não rodaram no horário', len(atras)))
     if dv and dv['errosHora']:
         partes.append(t('Drive: {0} erro na última hora', 1) if dv['errosHora'] == 1 else t('Drive: {0} erros na última hora', dv['errosHora']))
-    nprob = bool(erro) + bool(atras) + bool(dv and dv['errosHora'])
+    if atras_db:
+        a = atras_db[0]
+        partes.append((t('Dropbox: {0} sem backup há {1}', a['nome'], a['ultimo']['ha']) if a['ultimo'] else t('Dropbox: {0} vazio', a['nome']))
+                      + (f" (+{len(atras_db) - 1})" if len(atras_db) > 1 else ''))
+    nprob = bool(erro) + bool(atras) + bool(dv and dv['errosHora']) + bool(atras_db)
     problema = '  ·  '.join(partes[len(partes) - nprob:]) or None
     ativas = partes[:len(partes) - nprob]
-    parado = t('Drive fechado') if dv and not dv['app'] else t('Drive em dia') + (f" · {t('último envio há {0}', dv['enviouHa'])}" if dv and dv['enviouHa'] else '') \
-        if dv else t('Nada sincronizando')
+    quietos = []
+    if dv:
+        quietos.append(t('Drive fechado') if not dv['app'] else t('Drive em dia') + (f" · {t('último envio há {0}', dv['enviouHa'])}" if dv['enviouHa'] else ''))
+    if db:
+        novo = max((b for b in db['backups'] if b['ts']), key=lambda b: b['ts'], default=None)
+        quietos.append(t('Dropbox fechado') if not db['app'] else
+                       t('Dropbox · último backup há {0}', novo['ultimo']['ha']) if novo else 'Dropbox')
+    parado = '  ·  '.join(quietos) or t('Nada sincronizando')
     if not partes:
         partes.append(parado)
     return {'ativo': sobe or seta is not None, 'seta': seta, 'nivel': nivel, 'resumo': '  ·  '.join(partes), 'problema': problema,
             'atividade': '  ·  '.join(ativas) or parado,
-            'drive': dv, 'rclone': rc, 'backups': bk}
+            'drive': dv, 'dropbox': db, 'rclone': rc, 'backups': bk}
 
 
 ORCA_BIN = '/Applications/Orca.app/Contents/Resources/bin/orca'

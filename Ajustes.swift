@@ -37,7 +37,10 @@ struct CAgente: Codable, Identifiable, Equatable {
     var id = UUID().uuidString, nome = "", tipo = "hermes", home = "", perfil = "", rotulo = "", porta = 0, url = "", log = "", foto = ""
     var uazapiURL = "", instancias: [String: String] = [:], visivel = true
 }
-struct CSinc: Codable, Equatable { var agentes = "backup" }
+/// Pasta de backup dentro do Dropbox: `horas` = sem item novo há mais que isso, acusa (0 = nunca acusa).
+struct CBackupDropbox: Codable, Identifiable, Equatable { var id = UUID().uuidString, nome = "", caminho = "", horas = 0 }
+struct CDropbox: Codable, Equatable { var ligado = false, pasta = "", backups: [CBackupDropbox] = [] }
+struct CSinc: Codable, Equatable { var agentes = "backup", dropbox = CDropbox() }
 struct CModulos: Codable, Equatable {
     var macs = true, servidores = true, email = true, ia = true, agentes = true, sincronizacao = true, acoes = true, pergunta = true
     var orca = FileManager.default.fileExists(atPath: "/Applications/Orca.app")  // ligado só se o Orca estiver instalado
@@ -69,6 +72,7 @@ struct CPreco: Codable, Equatable, Identifiable {
 }
 struct CAparencia: Codable, Equatable {
     var ilha = true, todasTelas = false, corAtencao = "#FF9F0A", corCritico = "#FF453A", atalho = false
+    var usoLateral = true  // logo e % (5h e semana) de cada IA nas laterais do notch fechado
     var limites: [String: [Int]] = ["cpu": [60, 85], "gpu": [60, 85], "ram": [80, 92], "temp": [85, 95], "disco": [10, 5], "ia": [80, 95]]
 }
 struct Config: Codable, Equatable {
@@ -83,7 +87,8 @@ struct Config: Codable, Equatable {
         guard let arq = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return nil }
         func dic<T: Encodable>(_ v: T) -> [String: Any] { (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(v))) as? [String: Any] ?? [:] }
         let elementos = ["maquinas": dic(CMaquina()), "servidores": dic(CServidor()), "ia": dic(CIA()), "agentes": dic(CAgente()), "email.contas": dic(CEmailConta()),
-                         "precos": dic(CPreco()), "visual.presets": dic(CEstilo()), "visual.estilo.aneis": dic(CAnel()), "aneis": dic(CAnel())]
+                         "precos": dic(CPreco()), "visual.presets": dic(CEstilo()), "visual.estilo.aneis": dic(CAnel()), "aneis": dic(CAnel()),
+                         "sincronizacao.dropbox.backups": dic(CBackupDropbox())]
         func mesclar(_ p: [String: Any], _ a: [String: Any], _ caminho: String) -> [String: Any] {
             var r = p
             for (k, v) in a {
@@ -105,6 +110,7 @@ struct Config: Codable, Equatable {
         }
         unicos(&c.maquinas, \.id); unicos(&c.servidores, \.id); unicos(&c.ia, \.id); unicos(&c.agentes, \.id); unicos(&c.email.contas, \.id)
         unicos(&c.precos, \.id)
+        unicos(&c.sincronizacao.dropbox.backups, \.id)
         // bloco novo da gaveta (config de versão anterior não tem): entra no fim da ordem, desligado ou não conforme o módulo
         for b in CModulos().ordem where !c.modulos.ordem.contains(b) { c.modulos.ordem.append(b) }
         while c.visual.estilo.aneis.count < 3 { c.visual.estilo.aneis.append(CAnel()) }
@@ -308,6 +314,26 @@ struct AbaGeral: View {
                     OpcoesAtalho(ligado: $store.c.aparencia.atalho, v: $store.c.visual)
                 }
                 Section {
+                    Toggle(t("Backups no Dropbox"), isOn: $store.c.sincronizacao.dropbox.ligado)
+                    if store.c.sincronizacao.dropbox.ligado {
+                        TextField(t("Pasta do Dropbox"), text: $store.c.sincronizacao.dropbox.pasta, prompt: Text(t("automática")))
+                        ForEach($store.c.sincronizacao.dropbox.backups) { $b in
+                            let id = b.id
+                            HStack {
+                                TextField(t("Nome"), text: $b.nome, prompt: Text(t("Nome"))).frame(width: 72)
+                                TextField(t("Pasta"), text: $b.caminho, prompt: Text(verbatim: "vps_backup"))
+                                TextField(t("Horas"), value: Binding(get: { b.horas }, set: { b.horas = max(0, $0) }), format: .number).frame(width: 40)
+                                Button { store.c.sincronizacao.dropbox.backups.removeAll { $0.id == id } } label: { Image(systemName: "minus.circle") }
+                                    .buttonStyle(.borderless).help(t("Remover"))
+                            }.labelsHidden()
+                        }
+                        Button(t("Adicionar pasta de backup")) { store.c.sincronizacao.dropbox.backups.append(CBackupDropbox()) }
+                    }
+                } header: { Text(t("Sincronização")) } footer: {
+                    Text(t("Só lê o nome e a data do item mais novo de cada pasta, dentro da pasta local do Dropbox. Horas: sem item novo há mais que isso, o notch acusa (0 = nunca)."))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Section {
                     Button(t("Abrir o assistente de configuração…"), action: assistente)
                     Text(store.c.demo ? t("Config: dados de demonstração") : t("Config: {0}", ConfigStore.arquivo.path.replacingOccurrences(of: NSHomeDirectory(), with: "~")))
                         .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
@@ -356,6 +382,7 @@ struct AbaAparencia: View {
             }
             Section(t("Ilha")) {
                 Toggle(t("Mostrar a ilha no topo da tela"), isOn: $store.c.aparencia.ilha)
+                Toggle(t("Uso das IAs ao lado do notch (5h e semana)"), isOn: $store.c.aparencia.usoLateral)
                 Picker(t("Telas"), selection: $store.c.aparencia.todasTelas) {
                     Text(t("Só a principal")).tag(false)
                     Text(t("Todas as telas")).tag(true)
@@ -676,6 +703,8 @@ struct AbaIA: View {
                     Picker(t("De onde vem o uso"), selection: $c.fonte) {
                         Text(verbatim: "Claude Code").tag("claude-perfil")
                         Text(t("Codex (sessões)")).tag("codex-sessoes")
+                        Text(verbatim: "Grok Bot").tag("grok-bot")
+                        Text(t("Cursor (só o plano)")).tag("cursor")
                         Text(t("Sem fonte (só o logo)")).tag("")
                     }
                     if c.fonte == "claude-perfil" {

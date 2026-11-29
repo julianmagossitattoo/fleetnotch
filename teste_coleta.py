@@ -433,3 +433,51 @@ assert modelos.nome('gpt-6.1-terra') == 'GPT-6.1 Terra' and modelos.nome('claude
 assert modelos.preco('claude-opus-5-5', modelos.PRECOS)['entrada'] == 4 and modelos.preco('claude-opus-5', modelos.PRECOS)['entrada'] == 5
 assert modelos.demo()['janelas']['7d']['custo'] > 0
 print('ok modelos')
+
+# Grok Bot (cache semanal do app, nome do arquivo em base32), Cursor (só o plano), % por janela e Dropbox
+import base64 as _b64, json as _json, sqlite3 as _sq
+pergunta.logado = lambda prov, perfil=None: True
+pergunta.anotado = lambda prov, perfil=None: 0
+agora = 1_000_000
+coleta.GROK = tempfile.mkdtemp()
+assert coleta.janela_grok() == (None, {})
+_nome = _b64.b32encode(b'sand.client.slice.account.grok%7Cuser_X.weekly-usage.cache').decode().rstrip('=').lower()
+_json.dump({'value': {'reading': {'usage': {'percentUsed': 15.1, 'nextResetMs': (agora + 86400) * 1000}, 'readAtMs': (agora - 60) * 1000}}},
+           open(os.path.join(coleta.GROK, _nome + '.blob'), 'w'))
+open(os.path.join(coleta.GROK, 'lixo.blob'), 'w').write('{}')  # outro arquivo do cache: ignorado
+assert coleta.janela_grok() == (agora - 60, {'seven_day': (15.1, agora + 86400)})
+g = coleta.conta({'nome': 'Grok', 'fonte': 'grok-bot'}, agora)
+assert (g['pct'], g['janela'], g['janelas']) == (15, 'semana', {'semana': 15}), g
+coleta.janela_claude = lambda perfil: (agora, {'five_hour': (23.4, agora + 60), 'seven_day': (45, agora + 3600)})
+assert coleta.conta({'nome': 'C', 'fonte': 'claude-perfil'}, agora)['janelas'] == {'5h': 23, 'semana': 45}
+coleta.CURSOR_DB = os.path.join(tempfile.mkdtemp(), 'state vscdb')  # espaço no caminho: a URI precisa escapar
+assert coleta.plano_cursor() is None and coleta.conta({'nome': 'Cursor', 'fonte': 'cursor'}, agora)['card'] == ['sem dado de uso']
+_c = _sq.connect(coleta.CURSOR_DB); _c.execute('create table ItemTable (key text, value text)')
+_c.execute("insert into ItemTable values ('cursorAuth/stripeMembershipType', 'pro')"); _c.commit(); _c.close()
+cu = coleta.conta({'nome': 'Cursor', 'fonte': 'cursor'}, agora)
+assert (cu['card'], cu['semFonte'], cu['nivel'], cu['plano']) == (['plano pro', 'sem dado de uso'], True, -1, 'pro'), cu
+print('ok grok/cursor')
+_db = tempfile.mkdtemp()
+os.makedirs(os.path.join(_db, 'vps')); os.makedirs(os.path.join(_db, 'kayru'))
+open(os.path.join(_db, 'vps', 'b1'), 'w').close(); os.utime(os.path.join(_db, 'vps', 'b1'), (agora - 3600, agora - 3600))
+open(os.path.join(_db, 'kayru', 'k1'), 'w').close(); os.utime(os.path.join(_db, 'kayru', 'k1'), (agora - 10 * 3600, agora - 10 * 3600))
+open(os.path.join(_db, 'kayru', 'Icon\r'), 'w').close()  # o ícone da pasta (mtime de agora) não conta como backup
+coleta.SCFG['dropbox'] = {'ligado': True, 'pasta': _db, 'backups': [{'nome': 'VPS', 'caminho': 'vps', 'horas': 192},
+                                                                    {'nome': 'Kayru', 'caminho': 'kayru', 'horas': 3},
+                                                                    {'nome': 'Sumiu', 'caminho': 'nao-existe', 'horas': 1}]}
+d = coleta.dropbox(agora, True)
+assert [(b['nome'], b['existe'], b['atrasado'], b['ultimo']['ha'] if b['ultimo'] else None) for b in d['backups']] == \
+    [('VPS', True, False, '1h 0min'), ('Kayru', True, True, '10h 0min'), ('Sumiu', False, False, None)], d
+assert not any(b['atrasado'] for b in coleta.dropbox(agora, False)['backups'])  # Dropbox fechado: pasta parada no tempo, não acusa
+coleta.SCFG['dropbox'] = {'ligado': False}
+assert coleta.dropbox(agora, True) is None
+print('ok dropbox')
+# Dropbox: caminho fora da raiz (.., absoluto) não é lido; raiz inválida não lê nada; horas negativas = nunca acusa
+coleta.SCFG['dropbox'] = {'ligado': True, 'pasta': _db, 'backups': [{'nome': 'Fora', 'caminho': '../', 'horas': 1},
+                                                                    {'nome': 'Abs', 'caminho': '/tmp', 'horas': 1},
+                                                                    {'nome': 'Neg', 'caminho': 'kayru', 'horas': -1}]}
+assert [(b['existe'], b['atrasado']) for b in coleta.dropbox(agora, True)['backups']] == [(False, False), (False, False), (True, False)]
+coleta.SCFG['dropbox'] = {'ligado': True, 'pasta': os.path.join(_db, 'nao-existe'), 'backups': [{'nome': 'K', 'caminho': 'kayru', 'horas': 1}]}
+d = coleta.dropbox(agora, True)
+assert d['pasta'] is False and d['backups'][0]['existe'] is False and not d['backups'][0]['atrasado'], d
+print('ok dropbox raiz')

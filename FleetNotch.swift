@@ -181,9 +181,11 @@ struct Rclone: Decodable, Equatable {
     let pid: Int; let cmd: String; let origem: String; let destino: String; let ha: String; let arquivos: [String]; let nAbertos: Int; let progresso: Progresso?
 }
 struct Backup: Decodable, Equatable { let nome: String; let estado: String; let saida: Int?; let horario: String?; let ultimo: Quando?; let linha: String }
+struct BackupDropbox: Decodable, Equatable { let id: String; let nome: String; let existe: Bool; let ultimo: Quando?; let atrasado: Bool }
+struct DropboxSinc: Decodable, Equatable { let app: Bool; let pasta: Bool; let backups: [BackupDropbox] }
 struct Sinc: Decodable, Equatable {
     let ativo: Bool; let seta: String?; let nivel: Int; let resumo: String; let problema: String?; let atividade: String?
-    let drive: DriveSinc?; let rclone: [Rclone]; let backups: [Backup]
+    let drive: DriveSinc?; var dropbox: DropboxSinc? = nil; let rclone: [Rclone]; let backups: [Backup]
 }
 struct Maquina: Decodable {
     let titulo: String; let linhas: [String]; let nivel: Int; let nome: String?; let curto: String?; let modelo: String?; let card: [String]?
@@ -194,6 +196,8 @@ struct Maquina: Decodable {
 struct Conta: Decodable {
     let id: String?; let rotulo: String; let pct: Int; let nivel: Int; let card: [String]; let janela: String?; let reset: String?; let limite: Bool?
     let ferramenta: String?; let app: String?; let semFonte: Bool?; let semLogin: Bool?
+    var janelas: [String: Int]? = nil  // % de cada janela ("5h", "semana"), pras laterais do notch
+    var plano: String? = nil           // ferramenta sem % (Cursor): o plano, pras laterais
 }
 struct Estado: Decodable {
     let barra: String; let pico: String?; let atualizado: String?; let painel: String?
@@ -953,7 +957,7 @@ struct Mostrador: View {
                          ((o.automacoes ?? 0) == 1 ? t("{0} automação", 1) : t("{0} automações", o.automacoes ?? 0)), t("clique abre o Orca")].joined(separator: "  ·  "),
                         (o.esperando ?? 0) > 0 ? Paleta.ciano : Paleta.secundario)
             }
-            if h == "sinc", e.sincronizacao != nil { return (t("Drive, rclone e backups") + "  ·  " + t("clique pra ver tudo"), Paleta.secundario) }
+            if h == "sinc", e.sincronizacao != nil { return (t("Drive, Dropbox, rclone e backups") + "  ·  " + t("clique pra ver tudo"), Paleta.secundario) }
             if h.hasPrefix("conta:"), let c = contas.first(where: { "conta:" + $0.rotulo == h }) {
                 if c.semLogin == true {
                     let orca = FileManager.default.fileExists(atPath: "/Applications/Orca.app") ? "  ·  " + t("clique pra entrar pelo Orca") : ""
@@ -1530,6 +1534,20 @@ struct PaginaSinc: View {
                             }
                         } else {
                             Text(t("Google Drive não está neste Mac")).font(.system(size: 12)).foregroundStyle(Paleta.terciario)
+                        }
+                    }
+                    if let db = s.dropbox {
+                        Secao("Dropbox") {
+                            Linha(t("Estado"), !db.pasta ? t("pasta não achada") : db.app ? t("aberto") : t("fechado"), cor: db.app && db.pasta ? nil : Paleta.ambar)
+                            if db.backups.isEmpty { Text(t("Nenhuma pasta de backup nos Ajustes")).font(.system(size: 12)).foregroundStyle(Paleta.terciario) }
+                            ForEach(Array(db.backups.enumerated()), id: \.offset) { _, b in  // offset: id repetido (config à mão) não quebra a lista
+                                Linha(b.nome, !b.existe ? t("pasta não achada") : b.ultimo.map { t("há {0}", $0.ha) } ?? t("vazia"),
+                                      cor: b.atrasado || !b.existe ? Paleta.ambar : nil)
+                            }
+                            if !db.app && db.pasta {
+                                Text(t("Com o Dropbox fechado, a pasta local para no tempo: atraso não é acusado.")).font(.system(size: 11))
+                                    .foregroundStyle(Paleta.terciario).fixedSize(horizontal: false, vertical: true)
+                            }
                         }
                     }
                 }.frame(width: 236, alignment: .leading)
@@ -2646,12 +2664,22 @@ final class NotchView: NSView {
     private let seta = CAShapeLayer()  // sincronização, logo depois dos pontos das máquinas
     private let orca = CAShapeLayer()  // Orca: algum agente esperando você
     private var ultimaSeta: String?
+    // laterais (opcional, aparencia.usoLateral): o logo de cada IA e o % das 5 h e da semana, ao lado do notch físico
+    let orelha: CGFloat, largNotch: CGFloat
+    private var ladoIA: [(icone: CALayer, texto: CATextLayer)] = []
+    private var logos: [String: CGImage] = [:]
+    static let item: CGFloat = 64, vao: CGFloat = 10, margem: CGFloat = 8
+    /// Largura de cada lateral pra `n` contas lado a lado.
+    static func orelha(_ n: Int) -> CGFloat { n <= 0 ? 0 : margem * 2 + CGFloat(n) * item + CGFloat(n - 1) * vao }
 
-    init(tamanho: CGSize) {
-        super.init(frame: NSRect(origin: .zero, size: tamanho))
+    init(tamanho: CGSize, orelha: CGFloat = 0) {
+        self.orelha = orelha
+        largNotch = tamanho.width
+        let total = CGSize(width: tamanho.width + 2 * orelha, height: tamanho.height)
+        super.init(frame: NSRect(origin: .zero, size: total))
         wantsLayer = true
         let forma = CAShapeLayer()
-        forma.path = NotchView.silhueta(tamanho, topo: 6, base: 10)
+        forma.path = NotchView.silhueta(total, topo: 6, base: 10)
         forma.fillColor = NSColor.black.cgColor
         layer?.addSublayer(forma)
         indicadores.frame = bounds
@@ -2716,7 +2744,10 @@ final class NotchView: NSView {
             indicadores.addSublayer(c)
             pontos.append(c)
         }
-        let contas = (cfg.modulos.ia ? e.contas ?? [] : []).filter { !so || $0.nivel >= 1 }
+        let todas = cfg.modulos.ia ? e.contas ?? [] : []
+        // com as laterais, o uso fica lá (logo e %, sempre, mesmo no modo só-problemas): os aneizinhos saem do notch
+        let contas = orelha > 0 ? [] : todas.filter { !so || $0.nivel >= 1 }
+        laterais(orelha > 0 ? Array(todas.prefix(4)) : [], meio: meio, ambar: ambar, verm: verm)
         while aneis.count < contas.count {
             let r: CGFloat = 4.5, caminho = CGPath(ellipseIn: CGRect(x: 0, y: 0, width: 2 * r, height: 2 * r), transform: nil)
             let trilho = CAShapeLayer(), arco = CAShapeLayer()
@@ -2744,13 +2775,13 @@ final class NotchView: NSView {
             // servidores vêm depois dos Macs, com um respiro de 3 pt; o quadradinho tem cantos levemente arredondados
             c.path = servidor ? CGPath(roundedRect: CGRect(x: 0.5, y: 0.5, width: d - 1, height: d - 1), cornerWidth: 1, cornerHeight: 1, transform: nil)
                 : CGPath(ellipseIn: CGRect(x: 0, y: 0, width: d, height: d), transform: nil)
-            c.frame = CGRect(x: 18 + CGFloat(i) * (d + 4) + (servidor ? 3 : 0), y: meio - d / 2, width: d, height: d)
+            c.frame = CGRect(x: orelha + 18 + CGFloat(i) * (d + 4) + (servidor ? 3 : 0), y: meio - d / 2, width: d, height: d)
             c.isHidden = i >= total
             c.fillColor = n < 0 ? nil : n >= 2 ? verm : n == 1 ? ambar : branco
             c.strokeColor = n < 0 ? fraco : nil
         }
         for (i, a) in aneis.enumerated() {
-            let ok = i < contas.count, c = ok ? contas[i] : nil, x = bounds.width - 18 - 9 - CGFloat(contas.count - 1 - i) * 13
+            let ok = i < contas.count, c = ok ? contas[i] : nil, x = orelha + largNotch - 18 - 9 - CGFloat(contas.count - 1 - i) * 13
             for l in [a.trilho, a.arco] {
                 l.bounds = CGRect(x: 0, y: 0, width: 9, height: 9); l.position = CGPoint(x: x + 4.5, y: meio); l.isHidden = !ok
             }
@@ -2761,7 +2792,7 @@ final class NotchView: NSView {
         // vazados = nenhum acessível
         let todos = cfg.modulos.agentes ? e.agentes ?? [] : [], (nh, parada, semAcesso) = NotchView.pior(todos)
         let ags = so && nh < 1 && !parada ? [] : todos
-        let x0 = bounds.width - 18 - 9 - CGFloat(max(contas.count - 1, 0)) * 13 - (contas.isEmpty ? -9 : 9) - 9.4
+        let x0 = orelha + largNotch - 18 - 9 - CGFloat(max(contas.count - 1, 0)) * 13 - (contas.isEmpty ? -9 : 9) - 9.4
         for (i, o) in olhos.enumerated() {
             o.isHidden = ags.isEmpty
             o.bounds = CGRect(x: 0, y: 0, width: 3.4, height: 3.4)
@@ -2779,7 +2810,7 @@ final class NotchView: NSView {
         orca.position = CGPoint(x: (ags.isEmpty ? x0 + 6 : x0) - 8, y: meio)
         // sincronização: seta branca andando enquanto sobe/desce; parada e âmbar se um backup não rodou; senão, nada
         let sc = cfg.modulos.sincronizacao ? e.sincronizacao : nil, anda = sc?.seta != nil && !so, atencao = sc?.seta == nil && (sc?.nivel ?? 0) >= 1
-        seta.position = CGPoint(x: 18 + CGFloat(total) * (d + 4) + (srvs.isEmpty ? 0 : 3) + 5, y: meio)
+        seta.position = CGPoint(x: orelha + 18 + CGFloat(total) * (d + 4) + (srvs.isEmpty ? 0 : 3) + 5, y: meio)
         seta.isHidden = !anda && !atencao
         seta.strokeColor = atencao ? ambar : NSColor.white.withAlphaComponent(0.8).cgColor
         seta.transform = sc?.seta == "desce" ? CATransform3DMakeScale(1, -1, 1) : CATransform3DIdentity
@@ -2811,6 +2842,49 @@ final class NotchView: NSView {
             olhos.forEach { $0.add(pisca, forKey: "pisca") }
         }
         ultimaAtividade = atv
+    }
+
+    /// As laterais: metade das contas à esquerda do notch físico, metade à direita (na ordem dos Ajustes). Cada uma é o
+    /// logo do app e duas linhas, "5h 23%" e "7d 45%" (só a que a ferramenta tem); âmbar/vermelho acima dos limites de IA.
+    private func laterais(_ cs: [Conta], meio: CGFloat, ambar: CGColor, verm: CGColor) {
+        while ladoIA.count < cs.count {
+            let i = CALayer(), x = CATextLayer()
+            i.contentsGravity = .resizeAspect
+            x.contentsScale = window?.backingScaleFactor ?? 2
+            x.font = NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .medium)
+            x.fontSize = 9
+            x.alignmentMode = .left
+            indicadores.addSublayer(i); indicadores.addSublayer(x)
+            ladoIA.append((i, x))
+        }
+        let esq = (cs.count + 1) / 2, branco = NSColor.white.withAlphaComponent(0.85).cgColor
+        for (k, par) in ladoIA.enumerated() {
+            guard k < cs.count else { par.icone.isHidden = true; par.texto.isHidden = true; continue }
+            let c = cs[k]
+            let x = k < esq ? orelha - NotchView.margem - CGFloat(esq - k) * NotchView.item - CGFloat(esq - 1 - k) * NotchView.vao
+                : orelha + largNotch + NotchView.margem + CGFloat(k - esq) * (NotchView.item + NotchView.vao)
+            par.icone.frame = CGRect(x: x, y: meio - 7, width: 14, height: 14)
+            par.icone.contents = c.app.flatMap(logo)
+            par.icone.isHidden = par.icone.contents == nil
+            let j = c.janelas ?? [:]
+            let linhas = c.semLogin == true ? [t("sem login")]
+                : [j["5h"].map { "5h \($0)%" }, j["semana"].map { "7d \($0)%" }].compactMap { $0 }
+            let txt = linhas.isEmpty ? (c.plano.map { $0.replacingOccurrences(of: "_", with: " ").capitalized } ?? "—") : linhas.joined(separator: "\n")
+            par.texto.string = txt
+            let h: CGFloat = CGFloat(max(linhas.count, 1)) * 11
+            par.texto.frame = CGRect(x: x + 18, y: meio - h / 2 - 0.5, width: NotchView.item - 18, height: h)
+            par.texto.foregroundColor = c.nivel >= 2 ? verm : c.nivel == 1 ? ambar : c.nivel < 0 ? NSColor.white.withAlphaComponent(0.5).cgColor : branco
+            par.texto.isHidden = false
+        }
+    }
+
+    /// Ícone do app (lido uma vez por caminho), em 2× pra tela Retina.
+    private func logo(_ caminho: String) -> CGImage? {
+        if let l = logos[caminho] { return l }
+        var r = CGRect(x: 0, y: 0, width: 28, height: 28)
+        guard let img = NSWorkspace.shared.icon(forFile: caminho).cgImage(forProposedRect: &r, context: nil, hints: nil) else { return nil }
+        logos[caminho] = img
+        return img
     }
 
     override func updateTrackingAreas() {
@@ -3013,6 +3087,7 @@ final class Ilha {
     let cfg: ConfigStore
     private(set) var tela: NSScreen
     let notch: CGSize
+    let orelha: CGFloat  // largura de cada lateral do notch (0 = sem laterais)
     let area = CGSize(width: 960, height: 900)  // janela da gaveta: cabe a maior página + sombra; nunca muda de tamanho
     let jNotch = Painel(chave: false), jGaveta = Painel(chave: true), jLegenda = Painel(chave: false)
     private var legendaPendente: DispatchWorkItem?
@@ -3033,12 +3108,19 @@ final class Ilha {
         return CGSize(width: 200, height: barra > 0 ? barra : max(NSApp.mainMenu?.menuBarHeight ?? 0, 24))
     }
 
+    /// Laterais com o uso das IAs: até 4 contas visíveis, metade de cada lado.
+    static func orelha(_ c: Config) -> CGFloat {
+        guard c.aparencia.usoLateral, c.modulos.ia else { return 0 }
+        return NotchView.orelha((min(c.ia.filter(\.visivel).count, 4) + 1) / 2)
+    }
+
     init(tela: NSScreen, modelo: Modelo, cfg: ConfigStore) {
         self.tela = tela
         self.modelo = modelo
         self.cfg = cfg
         notch = Ilha.medida(tela)
-        nv = NotchView(tamanho: notch)
+        orelha = Ilha.orelha(cfg.c)
+        nv = NotchView(tamanho: notch, orelha: orelha)
         nv.clique = { [weak self] in self.map { $0.mudar(!$0.estado.aberta) } }
         nv.passou = { [weak self] dentro in self?.legenda(dentro) }
         jLegenda.ignoresMouseEvents = true  // o conteúdo só existe enquanto ela aparece (escondida, redesenhava a cada dado novo)
@@ -3070,7 +3152,8 @@ final class Ilha {
     func posicionar(_ t: NSScreen? = nil) {
         if let t = t { tela = t }
         let f = tela.frame
-        jNotch.setFrame(NSRect(x: (f.midX - notch.width / 2).rounded(), y: f.maxY - notch.height, width: notch.width, height: notch.height), display: true)
+        jNotch.setFrame(NSRect(x: (f.midX - notch.width / 2 - orelha).rounded(), y: f.maxY - notch.height, width: notch.width + 2 * orelha, height: notch.height),
+                        display: true)
         jGaveta.setFrame(NSRect(x: (f.midX - area.width / 2).rounded(), y: f.maxY - notch.height + Medida.encaixe - area.height,
                                 width: area.width, height: area.height), display: false)
     }
@@ -3412,7 +3495,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let telas = !ap.ilha ? [] : ap.todasTelas ? NSScreen.screens : Array(NSScreen.screens.prefix(1))  // [0] = tela da barra
         var novas: [Ilha] = []
         for t in telas {
-            if let i = ilhas.first(where: { $0.id == Ilha.id(t) && $0.notch == Ilha.medida(t) }), !novas.contains(where: { $0 === i }) {
+            if let i = ilhas.first(where: { $0.id == Ilha.id(t) && $0.notch == Ilha.medida(t) && $0.orelha == Ilha.orelha(cfg.c) }), !novas.contains(where: { $0 === i }) {
                 i.posicionar(t)
                 novas.append(i)
             } else {
