@@ -72,7 +72,6 @@ struct CPreco: Codable, Equatable, Identifiable {
 }
 struct CAparencia: Codable, Equatable {
     var ilha = true, todasTelas = false, corAtencao = "#FF9F0A", corCritico = "#FF453A", atalho = false
-    var usoLateral = true  // logo e % (5h e semana) de cada IA nas laterais do notch fechado
     var limites: [String: [Int]] = ["cpu": [60, 85], "gpu": [60, 85], "ram": [80, 92], "temp": [85, 95], "disco": [10, 5], "ia": [80, 95]]
 }
 struct Config: Codable, Equatable {
@@ -354,7 +353,7 @@ struct AbaGeral: View {
 
 struct AbaAparencia: View {
     @ObservedObject var store: ConfigStore
-    @AppStorage("barraTexto") private var barraTexto = "auto"
+    @AppStorage("barraTexto") private var barraTexto = "ia"
     var body: some View {
         Form {
             Section(t("Modo")) {
@@ -372,6 +371,7 @@ struct AbaAparencia: View {
             }
             Section {
                 Picker(t("Na barra de menus"), selection: $barraTexto) {
+                    Text(t("Logo e % das IAs (sai do notch)")).tag("ia")
                     Text(t("Automático")).tag("auto")
                     Text(t("Ícone e o Mac mais exigido")).tag("texto")
                     Text(t("Só o ícone")).tag("icone")
@@ -382,7 +382,6 @@ struct AbaAparencia: View {
             }
             Section(t("Ilha")) {
                 Toggle(t("Mostrar a ilha no topo da tela"), isOn: $store.c.aparencia.ilha)
-                Toggle(t("Uso das IAs ao lado do notch (5h e semana)"), isOn: $store.c.aparencia.usoLateral)
                 Picker(t("Telas"), selection: $store.c.aparencia.todasTelas) {
                     Text(t("Só a principal")).tag(false)
                     Text(t("Todas as telas")).tag(true)

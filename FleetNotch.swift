@@ -2664,22 +2664,12 @@ final class NotchView: NSView {
     private let seta = CAShapeLayer()  // sincronização, logo depois dos pontos das máquinas
     private let orca = CAShapeLayer()  // Orca: algum agente esperando você
     private var ultimaSeta: String?
-    // laterais (opcional, aparencia.usoLateral): o logo de cada IA e o % das 5 h e da semana, ao lado do notch físico
-    let orelha: CGFloat, largNotch: CGFloat
-    private var ladoIA: [(icone: CALayer, texto: CATextLayer)] = []
-    private var logos: [String: CGImage] = [:]
-    static let item: CGFloat = 64, vao: CGFloat = 10, margem: CGFloat = 8
-    /// Largura de cada lateral pra `n` contas lado a lado.
-    static func orelha(_ n: Int) -> CGFloat { n <= 0 ? 0 : margem * 2 + CGFloat(n) * item + CGFloat(n - 1) * vao }
 
-    init(tamanho: CGSize, orelha: CGFloat = 0) {
-        self.orelha = orelha
-        largNotch = tamanho.width
-        let total = CGSize(width: tamanho.width + 2 * orelha, height: tamanho.height)
-        super.init(frame: NSRect(origin: .zero, size: total))
+    init(tamanho: CGSize) {
+        super.init(frame: NSRect(origin: .zero, size: tamanho))
         wantsLayer = true
         let forma = CAShapeLayer()
-        forma.path = NotchView.silhueta(total, topo: 6, base: 10)
+        forma.path = NotchView.silhueta(tamanho, topo: 6, base: 10)
         forma.fillColor = NSColor.black.cgColor
         layer?.addSublayer(forma)
         indicadores.frame = bounds
@@ -2744,10 +2734,8 @@ final class NotchView: NSView {
             indicadores.addSublayer(c)
             pontos.append(c)
         }
-        let todas = cfg.modulos.ia ? e.contas ?? [] : []
-        // com as laterais, o uso fica lá (logo e %, sempre, mesmo no modo só-problemas): os aneizinhos saem do notch
-        let contas = orelha > 0 ? [] : todas.filter { !so || $0.nivel >= 1 }
-        laterais(orelha > 0 ? Array(todas.prefix(4)) : [], meio: meio, ambar: ambar, verm: verm)
+        // com o uso das IAs na barra de menus (logo e %), elas saem do notch
+        let contas = (cfg.modulos.ia && !iaNaBarra ? e.contas ?? [] : []).filter { !so || $0.nivel >= 1 }
         while aneis.count < contas.count {
             let r: CGFloat = 4.5, caminho = CGPath(ellipseIn: CGRect(x: 0, y: 0, width: 2 * r, height: 2 * r), transform: nil)
             let trilho = CAShapeLayer(), arco = CAShapeLayer()
@@ -2775,13 +2763,13 @@ final class NotchView: NSView {
             // servidores vêm depois dos Macs, com um respiro de 3 pt; o quadradinho tem cantos levemente arredondados
             c.path = servidor ? CGPath(roundedRect: CGRect(x: 0.5, y: 0.5, width: d - 1, height: d - 1), cornerWidth: 1, cornerHeight: 1, transform: nil)
                 : CGPath(ellipseIn: CGRect(x: 0, y: 0, width: d, height: d), transform: nil)
-            c.frame = CGRect(x: orelha + 18 + CGFloat(i) * (d + 4) + (servidor ? 3 : 0), y: meio - d / 2, width: d, height: d)
+            c.frame = CGRect(x: 18 + CGFloat(i) * (d + 4) + (servidor ? 3 : 0), y: meio - d / 2, width: d, height: d)
             c.isHidden = i >= total
             c.fillColor = n < 0 ? nil : n >= 2 ? verm : n == 1 ? ambar : branco
             c.strokeColor = n < 0 ? fraco : nil
         }
         for (i, a) in aneis.enumerated() {
-            let ok = i < contas.count, c = ok ? contas[i] : nil, x = orelha + largNotch - 18 - 9 - CGFloat(contas.count - 1 - i) * 13
+            let ok = i < contas.count, c = ok ? contas[i] : nil, x = bounds.width - 18 - 9 - CGFloat(contas.count - 1 - i) * 13
             for l in [a.trilho, a.arco] {
                 l.bounds = CGRect(x: 0, y: 0, width: 9, height: 9); l.position = CGPoint(x: x + 4.5, y: meio); l.isHidden = !ok
             }
@@ -2792,7 +2780,7 @@ final class NotchView: NSView {
         // vazados = nenhum acessível
         let todos = cfg.modulos.agentes ? e.agentes ?? [] : [], (nh, parada, semAcesso) = NotchView.pior(todos)
         let ags = so && nh < 1 && !parada ? [] : todos
-        let x0 = orelha + largNotch - 18 - 9 - CGFloat(max(contas.count - 1, 0)) * 13 - (contas.isEmpty ? -9 : 9) - 9.4
+        let x0 = bounds.width - 18 - 9 - CGFloat(max(contas.count - 1, 0)) * 13 - (contas.isEmpty ? -9 : 9) - 9.4
         for (i, o) in olhos.enumerated() {
             o.isHidden = ags.isEmpty
             o.bounds = CGRect(x: 0, y: 0, width: 3.4, height: 3.4)
@@ -2810,7 +2798,7 @@ final class NotchView: NSView {
         orca.position = CGPoint(x: (ags.isEmpty ? x0 + 6 : x0) - 8, y: meio)
         // sincronização: seta branca andando enquanto sobe/desce; parada e âmbar se um backup não rodou; senão, nada
         let sc = cfg.modulos.sincronizacao ? e.sincronizacao : nil, anda = sc?.seta != nil && !so, atencao = sc?.seta == nil && (sc?.nivel ?? 0) >= 1
-        seta.position = CGPoint(x: orelha + 18 + CGFloat(total) * (d + 4) + (srvs.isEmpty ? 0 : 3) + 5, y: meio)
+        seta.position = CGPoint(x: 18 + CGFloat(total) * (d + 4) + (srvs.isEmpty ? 0 : 3) + 5, y: meio)
         seta.isHidden = !anda && !atencao
         seta.strokeColor = atencao ? ambar : NSColor.white.withAlphaComponent(0.8).cgColor
         seta.transform = sc?.seta == "desce" ? CATransform3DMakeScale(1, -1, 1) : CATransform3DIdentity
@@ -2842,49 +2830,6 @@ final class NotchView: NSView {
             olhos.forEach { $0.add(pisca, forKey: "pisca") }
         }
         ultimaAtividade = atv
-    }
-
-    /// As laterais: metade das contas à esquerda do notch físico, metade à direita (na ordem dos Ajustes). Cada uma é o
-    /// logo do app e duas linhas, "5h 23%" e "7d 45%" (só a que a ferramenta tem); âmbar/vermelho acima dos limites de IA.
-    private func laterais(_ cs: [Conta], meio: CGFloat, ambar: CGColor, verm: CGColor) {
-        while ladoIA.count < cs.count {
-            let i = CALayer(), x = CATextLayer()
-            i.contentsGravity = .resizeAspect
-            x.contentsScale = window?.backingScaleFactor ?? 2
-            x.font = NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .medium)
-            x.fontSize = 9
-            x.alignmentMode = .left
-            indicadores.addSublayer(i); indicadores.addSublayer(x)
-            ladoIA.append((i, x))
-        }
-        let esq = (cs.count + 1) / 2, branco = NSColor.white.withAlphaComponent(0.85).cgColor
-        for (k, par) in ladoIA.enumerated() {
-            guard k < cs.count else { par.icone.isHidden = true; par.texto.isHidden = true; continue }
-            let c = cs[k]
-            let x = k < esq ? orelha - NotchView.margem - CGFloat(esq - k) * NotchView.item - CGFloat(esq - 1 - k) * NotchView.vao
-                : orelha + largNotch + NotchView.margem + CGFloat(k - esq) * (NotchView.item + NotchView.vao)
-            par.icone.frame = CGRect(x: x, y: meio - 7, width: 14, height: 14)
-            par.icone.contents = c.app.flatMap(logo)
-            par.icone.isHidden = par.icone.contents == nil
-            let j = c.janelas ?? [:]
-            let linhas = c.semLogin == true ? [t("sem login")]
-                : [j["5h"].map { "5h \($0)%" }, j["semana"].map { "7d \($0)%" }].compactMap { $0 }
-            let txt = linhas.isEmpty ? (c.plano.map { $0.replacingOccurrences(of: "_", with: " ").capitalized } ?? "—") : linhas.joined(separator: "\n")
-            par.texto.string = txt
-            let h: CGFloat = CGFloat(max(linhas.count, 1)) * 11
-            par.texto.frame = CGRect(x: x + 18, y: meio - h / 2 - 0.5, width: NotchView.item - 18, height: h)
-            par.texto.foregroundColor = c.nivel >= 2 ? verm : c.nivel == 1 ? ambar : c.nivel < 0 ? NSColor.white.withAlphaComponent(0.5).cgColor : branco
-            par.texto.isHidden = false
-        }
-    }
-
-    /// Ícone do app (lido uma vez por caminho), em 2× pra tela Retina.
-    private func logo(_ caminho: String) -> CGImage? {
-        if let l = logos[caminho] { return l }
-        var r = CGRect(x: 0, y: 0, width: 28, height: 28)
-        guard let img = NSWorkspace.shared.icon(forFile: caminho).cgImage(forProposedRect: &r, context: nil, hints: nil) else { return nil }
-        logos[caminho] = img
-        return img
     }
 
     override func updateTrackingAreas() {
@@ -3087,7 +3032,6 @@ final class Ilha {
     let cfg: ConfigStore
     private(set) var tela: NSScreen
     let notch: CGSize
-    let orelha: CGFloat  // largura de cada lateral do notch (0 = sem laterais)
     let area = CGSize(width: 960, height: 900)  // janela da gaveta: cabe a maior página + sombra; nunca muda de tamanho
     let jNotch = Painel(chave: false), jGaveta = Painel(chave: true), jLegenda = Painel(chave: false)
     private var legendaPendente: DispatchWorkItem?
@@ -3108,19 +3052,12 @@ final class Ilha {
         return CGSize(width: 200, height: barra > 0 ? barra : max(NSApp.mainMenu?.menuBarHeight ?? 0, 24))
     }
 
-    /// Laterais com o uso das IAs: até 4 contas visíveis, metade de cada lado.
-    static func orelha(_ c: Config) -> CGFloat {
-        guard c.aparencia.usoLateral, c.modulos.ia else { return 0 }
-        return NotchView.orelha((min(c.ia.filter(\.visivel).count, 4) + 1) / 2)
-    }
-
     init(tela: NSScreen, modelo: Modelo, cfg: ConfigStore) {
         self.tela = tela
         self.modelo = modelo
         self.cfg = cfg
         notch = Ilha.medida(tela)
-        orelha = Ilha.orelha(cfg.c)
-        nv = NotchView(tamanho: notch, orelha: orelha)
+        nv = NotchView(tamanho: notch)
         nv.clique = { [weak self] in self.map { $0.mudar(!$0.estado.aberta) } }
         nv.passou = { [weak self] dentro in self?.legenda(dentro) }
         jLegenda.ignoresMouseEvents = true  // o conteúdo só existe enquanto ela aparece (escondida, redesenhava a cada dado novo)
@@ -3134,7 +3071,9 @@ final class Ilha {
         host.movimento = { [weak self] p in self?.passou(p) }
         jGaveta.contentView = host
         jGaveta.ignoresMouseEvents = true
-        assinatura = modelo.$estado.combineLatest(cfg.$c).receive(on: DispatchQueue.main).sink { [weak nv] e, c in nv?.atualizar(e, cfg: c) }
+        // UserDefaults: trocar o modo da barra (barraTexto) tira ou devolve as contas do notch na hora, sem esperar o coletor
+        let preferencias = NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).map { _ in () }.prepend(())
+        assinatura = modelo.$estado.combineLatest(cfg.$c, preferencias).receive(on: DispatchQueue.main).sink { [weak nv] e, c, _ in nv?.atualizar(e, cfg: c) }
         posicionar()
         jNotch.orderFrontRegardless()
         // presença: ao voltar de oclusão/desbloqueio/despertar/troca de Space, reafirma o notch na frente (sem recriar)
@@ -3152,8 +3091,7 @@ final class Ilha {
     func posicionar(_ t: NSScreen? = nil) {
         if let t = t { tela = t }
         let f = tela.frame
-        jNotch.setFrame(NSRect(x: (f.midX - notch.width / 2 - orelha).rounded(), y: f.maxY - notch.height, width: notch.width + 2 * orelha, height: notch.height),
-                        display: true)
+        jNotch.setFrame(NSRect(x: (f.midX - notch.width / 2).rounded(), y: f.maxY - notch.height, width: notch.width, height: notch.height), display: true)
         jGaveta.setFrame(NSRect(x: (f.midX - area.width / 2).rounded(), y: f.maxY - notch.height + Medida.encaixe - area.height,
                                 width: area.width, height: area.height), display: false)
     }
@@ -3495,7 +3433,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let telas = !ap.ilha ? [] : ap.todasTelas ? NSScreen.screens : Array(NSScreen.screens.prefix(1))  // [0] = tela da barra
         var novas: [Ilha] = []
         for t in telas {
-            if let i = ilhas.first(where: { $0.id == Ilha.id(t) && $0.notch == Ilha.medida(t) && $0.orelha == Ilha.orelha(cfg.c) }), !novas.contains(where: { $0 === i }) {
+            if let i = ilhas.first(where: { $0.id == Ilha.id(t) && $0.notch == Ilha.medida(t) }), !novas.contains(where: { $0 === i }) {
                 i.posicionar(t)
                 novas.append(i)
             } else {
@@ -3556,9 +3494,41 @@ var telaComNotch: Bool { (NSScreen.screens.first?.safeAreaInsets.top ?? 0) > 0 }
 /// O texto do item da barra: monocromático como os itens da Apple (símbolo + o Mac mais exigido; ⚠︎ em texto, sem emoji
 /// colorido). Em Mac com notch, no automático, só o símbolo: com texto o item não cabia e sumia (MacBook Air com a barra cheia).
 func rotuloBarra(_ e: Estado) -> String {
-    let modo = UserDefaults.standard.string(forKey: "barraTexto") ?? "auto"  // auto | texto | icone
+    let modo = UserDefaults.standard.string(forKey: "barraTexto") ?? "ia"  // ia | auto | texto | icone
     let soIcone = modo == "icone" || (modo == "auto" && telaComNotch)
     return soIcone ? "" : " " + (e.pico ?? "…").replacingOccurrences(of: "⚠️", with: "⚠︎")
+}
+
+/// Barra de menus no modo das IAs (o padrão): o uso delas fica no item da barra, e por isso sai do notch.
+var iaNaBarra: Bool { (UserDefaults.standard.string(forKey: "barraTexto") ?? "ia") == "ia" }
+
+/// O item da barra no modo das IAs: o logo de cada conta e "5h 31% · 7d 50%" (só as janelas que a ferramenta tem; sem %,
+/// o plano); âmbar/vermelho acima dos limites de IA. Sem conta nenhuma: nil, e o item volta ao Mac mais exigido.
+func rotuloIA(_ e: Estado) -> NSAttributedString? {
+    let contas = e.contas ?? []
+    guard iaNaBarra, !contas.isEmpty else { return nil }
+    let fonte = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+    let r = NSMutableAttributedString()
+    for (i, c) in contas.enumerated() {
+        if i > 0 { r.append(NSAttributedString(string: "    ", attributes: [.font: fonte])) }
+        if let a = c.app, let img = iconeApp(a).copy() as? NSImage {
+            img.size = NSSize(width: 16, height: 16)
+            let anexo = NSTextAttachment()
+            anexo.image = img
+            anexo.bounds = CGRect(x: 0, y: -3.5, width: 16, height: 16)
+            r.append(NSAttributedString(attachment: anexo))
+            r.append(NSAttributedString(string: " ", attributes: [.font: fonte]))
+        }
+        let j = c.janelas ?? [:]
+        // Mac com notch: o que não cabe à direita do notch o macOS esconde (o item inteiro). Lá vai só o pior % de cada IA.
+        let partes = telaComNotch ? (j.values.max().map { ["\($0)%"] } ?? [])
+            : [j["5h"].map { "5h \($0)%" }, j["semana"].map { "7d \($0)%" }].compactMap { $0 }
+        let txt = c.semLogin == true ? t("sem login") : !partes.isEmpty ? partes.joined(separator: " · ")
+            : c.plano.map { $0.replacingOccurrences(of: "_", with: " ").capitalized } ?? "—"
+        let cor: NSColor = c.semLogin == true || c.nivel < 0 ? .secondaryLabelColor : c.nivel >= 2 ? Paleta.nsVermelho : c.nivel == 1 ? Paleta.nsAmbar : .labelColor
+        r.append(NSAttributedString(string: txt, attributes: [.font: fonte, .foregroundColor: cor]))
+    }
+    return r
 }
 
 #if !TESTE  // teste/config.sh compila o app com -D TESTE e o @main dele

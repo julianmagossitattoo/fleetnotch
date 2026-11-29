@@ -650,12 +650,24 @@ final class ItemBarra: NSObject {
             b.action = #selector(clique)
         }
         obs = [app.modelo.$estado.receive(on: DispatchQueue.main).sink { [weak self] e in
-                   self?.item.button?.title = rotuloBarra(e)
+                   self?.pintar(e)
                    DispatchQueue.main.async { self?.ajustar() }  // aberto: o tamanho acompanha o conteúdo (linha de atenção nova…)
                },
                app.cfg.$c.receive(on: DispatchQueue.main).sink { [weak self] _ in DispatchQueue.main.async { self?.ajustar() } },
                NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).receive(on: DispatchQueue.main)
-                   .sink { [weak self, weak app] _ in if let e = app?.modelo.estado { self?.item.button?.title = rotuloBarra(e) } }]
+                   .sink { [weak self, weak app] _ in if let e = app?.modelo.estado { self?.pintar(e) } }]
+    }
+
+    /// Modo das IAs: logo e % de cada uma no lugar do símbolo e do Mac mais exigido. Senão, o rótulo de sempre.
+    func pintar(_ e: Estado) {
+        guard let b = item.button else { return }
+        if let ia = rotuloIA(e) {
+            b.image = nil
+            b.attributedTitle = ia
+        } else {
+            b.image = NSImage(systemSymbolName: "gauge.with.dots.needle.33percent", accessibilityDescription: ConfigStore.nomeApp)
+            b.title = rotuloBarra(e)
+        }
     }
 
     @objc func clique() { painel.isVisible ? fechar() : abrir() }

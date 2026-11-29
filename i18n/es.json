@@ -803,11 +803,11 @@
   "Horas": "Horas",
   "Adicionar pasta de backup": "Añadir carpeta de copia",
   "Só lê o nome e a data do item mais novo de cada pasta, dentro da pasta local do Dropbox. Horas: sem item novo há mais que isso, o notch acusa (0 = nunca).": "Solo lee el nombre y la fecha del elemento más nuevo de cada carpeta, dentro de la carpeta local de Dropbox. Horas: sin nada nuevo durante más tiempo, el notch avisa (0 = nunca).",
-  "Uso das IAs ao lado do notch (5h e semana)": "Uso de las IA junto al notch (5 h y semana)",
   "Cursor (só o plano)": "Cursor (solo el plan)",
   "plano {0}": "plan {0}",
   "Dropbox: {0} sem backup há {1}": "Dropbox: {0} sin copia desde hace {1}",
   "Dropbox: {0} vazio": "Dropbox: {0} vacío",
   "Dropbox fechado": "Dropbox cerrado",
-  "Dropbox · último backup há {0}": "Dropbox · última copia hace {0}"
+  "Dropbox · último backup há {0}": "Dropbox · última copia hace {0}",
+  "Logo e % das IAs (sai do notch)": "Logo y % de las IA (sale del notch)"
 }
