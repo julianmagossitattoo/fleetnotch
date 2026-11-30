@@ -182,7 +182,7 @@ struct Rclone: Decodable, Equatable {
 }
 struct Backup: Decodable, Equatable { let nome: String; let estado: String; let saida: Int?; let horario: String?; let ultimo: Quando?; let linha: String }
 struct BackupDropbox: Decodable, Equatable { let id: String; let nome: String; let existe: Bool; let ultimo: Quando?; let atrasado: Bool }
-struct DropboxSinc: Decodable, Equatable { let app: Bool; let pasta: Bool; let backups: [BackupDropbox] }
+struct DropboxSinc: Decodable, Equatable { let app: Bool; let pasta: Bool; var disco: String? = nil; let backups: [BackupDropbox] }
 struct Sinc: Decodable, Equatable {
     let ativo: Bool; let seta: String?; let nivel: Int; let resumo: String; let problema: String?; let atividade: String?
     let drive: DriveSinc?; var dropbox: DropboxSinc? = nil; let rclone: [Rclone]; let backups: [Backup]
@@ -1540,7 +1540,7 @@ struct PaginaSinc: View {
                     }
                     if let db = s.dropbox {
                         Secao("Dropbox") {
-                            Linha(t("Estado"), !db.pasta ? t("pasta não achada") : db.app ? t("aberto") : t("fechado"), cor: db.app && db.pasta ? nil : Paleta.ambar)
+                            Linha(t("Estado"), !db.pasta ? db.disco.map { t("disco {0} desconectado", $0) } ?? t("pasta não achada") : db.app ? t("aberto") : t("fechado"), cor: db.app && db.pasta ? nil : Paleta.ambar)
                             if db.backups.isEmpty { Text(t("Nenhuma pasta de backup nos Ajustes")).font(.system(size: 12)).foregroundStyle(Paleta.terciario) }
                             ForEach(Array(db.backups.enumerated()), id: \.offset) { _, b in  // offset: id repetido (config à mão) não quebra a lista
                                 Linha(b.nome, !b.existe ? t("pasta não achada") : b.ultimo.map { t("há {0}", $0.ha) } ?? t("vazia"),

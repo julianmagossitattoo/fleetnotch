@@ -804,7 +804,6 @@
   "Dropbox: {0} sem backup há {1}": "Dropbox : {0} sans sauvegarde depuis {1}",
   "Dropbox: {0} vazio": "Dropbox : {0} vide",
   "Dropbox fechado": "Dropbox fermé",
-  "Dropbox · último backup há {0}": "Dropbox · dernière sauvegarde il y a {0}",
   "Logo e % das IAs (sai do notch)": "Logo et % des IA (quitte le notch)",
   "Uso das IAs": "Usage des IA",
   "Nenhuma conta de IA nos Ajustes": "Aucun compte d'IA dans les Réglages",
@@ -815,5 +814,10 @@
   "não encontrado": "introuvable",
   "Não precisa de login: o FleetNotch lê a pasta que o app do Dropbox já sincroniza neste Mac, só o nome e a data do item mais novo de cada pasta. Com o app do Dropbox fechado, a pasta para no tempo e atraso não é acusado.": "Pas besoin de connexion : FleetNotch lit le dossier que l'app Dropbox synchronise déjà sur ce Mac, seulement le nom et la date de l'élément le plus récent de chaque dossier. App Dropbox fermée, le dossier ne se met plus à jour et aucun retard n'est signalé.",
   "Pastas de backup": "Dossiers de sauvegarde",
-  "Nome, pasta dentro do Dropbox e horas: sem item novo há mais que isso, o notch acusa (0 = nunca).": "Nom, dossier dans Dropbox et heures : sans rien de nouveau au-delà, le notch le signale (0 = jamais)."
+  "Nome, pasta dentro do Dropbox e horas: sem item novo há mais que isso, o notch acusa (0 = nunca).": "Nom, dossier dans Dropbox et heures : sans rien de nouveau au-delà, le notch le signale (0 = jamais).",
+  "Subir": "Monter",
+  "Descer": "Descendre",
+  "Dropbox: disco {0} desconectado": "Dropbox : disque {0} déconnecté",
+  "Dropbox: pasta não achada": "Dropbox : dossier introuvable",
+  "disco {0} desconectado": "disque {0} déconnecté"
 }

@@ -551,8 +551,11 @@ def dropbox(agora, app):
     cfg = SCFG.get('dropbox') or {}
     if not cfg.get('ligado'):
         return None
-    raiz = os.path.expanduser(cfg.get('pasta') or _pasta_dropbox() or '')
-    raiz = os.path.realpath(raiz) if raiz and os.path.isdir(raiz) else None  # sem raiz válida, nenhuma pasta é lida
+    bruta = os.path.expanduser(cfg.get('pasta') or _pasta_dropbox() or '')
+    raiz = os.path.realpath(bruta) if bruta and os.path.isdir(bruta) else None  # sem raiz válida, nenhuma pasta é lida
+    # pasta num disco externo que não está montado: o card diz qual disco, não só "não achada"
+    v = bruta.split('/')[2] if bruta.startswith('/Volumes/') and len(bruta.split('/')) > 2 else None
+    disco = v if raiz is None and v and not os.path.exists('/Volumes/' + v) else None  # volume montado: é a pasta que falta
     r = []
     for b in cfg.get('backups') or []:
         d = os.path.realpath(os.path.join(raiz, b.get('caminho') or '')) if raiz else None
@@ -571,7 +574,7 @@ def dropbox(agora, app):
                   'existe': existe, 'ts': int(ult) if ult else None,
                   'ultimo': {'hora': data_curta(ult), 'ha': dur(int(agora - ult))} if ult else None,
                   'atrasado': bool(app and existe and horas and (ult is None or agora - ult > horas * 3600))})
-    return {'app': app, 'pasta': raiz is not None, 'backups': r}
+    return {'app': app, 'pasta': raiz is not None, 'disco': disco, 'backups': r}
 
 
 def rclone(agora, pids):
@@ -739,10 +742,12 @@ def sincronizacao(agora=None):
     quietos = []
     if dv:
         quietos.append(t('Drive fechado') if not dv['app'] else t('Drive em dia') + (f" · {t('último envio há {0}', dv['enviouHa'])}" if dv['enviouHa'] else ''))
-    if db:
-        novo = max((b for b in db['backups'] if b['ts']), key=lambda b: b['ts'], default=None)
-        quietos.append(t('Dropbox fechado') if not db['app'] else
-                       t('Dropbox · último backup há {0}', novo['ultimo']['ha']) if novo else 'Dropbox')
+    if db and not db['pasta']:  # sem a pasta não há backup pra mostrar: diz por quê
+        quietos.append(t('Dropbox: disco {0} desconectado', db['disco']) if db['disco'] else t('Dropbox: pasta não achada'))
+    elif db:  # cada backup com a idade do mais novo; fechado, diz isso também (a pasta local para no tempo)
+        quietos.append(' · '.join([t('Dropbox fechado') if not db['app'] else 'Dropbox'] +
+                                  [f"{b['nome']} " + (t('há {0}', b['ultimo']['ha']) if b['ultimo'] else t('vazia') if b['existe'] else t('pasta não achada'))
+                                   for b in db['backups']]))
     parado = '  ·  '.join(quietos) or t('Nada sincronizando')
     if not partes:
         partes.append(parado)

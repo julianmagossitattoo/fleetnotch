@@ -478,6 +478,9 @@ struct ListaDetalhe<Item: Identifiable & Equatable, Linha: View, Detalhe: View, 
                         guard let s = selecao, let i = itens.firstIndex(where: { $0.id == s }) else { return }
                         itens.remove(at: i); selecao = itens.isEmpty ? nil : itens[max(0, i - 1)].id
                     } label: { Image(systemName: "minus").frame(width: 24, height: 20) }.disabled(selecao == nil)
+                    // a ordem da lista é a ordem na tela (na aba IA, a dos logos na barra de menus); arrastar também reordena
+                    Button { mover(-1) } label: { Image(systemName: "chevron.up").frame(width: 24, height: 20) }.disabled(!podeMover(-1)).help(t("Subir"))
+                    Button { mover(1) } label: { Image(systemName: "chevron.down").frame(width: 24, height: 20) }.disabled(!podeMover(1)).help(t("Descer"))
                     mais()
                     Spacer()
                 }.buttonStyle(.borderless).padding(4)
@@ -492,6 +495,10 @@ struct ListaDetalhe<Item: Identifiable & Equatable, Linha: View, Detalhe: View, 
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
+
+    func indice() -> Int? { selecao.flatMap { s in itens.firstIndex { $0.id == s } } }
+    func podeMover(_ d: Int) -> Bool { indice().map { itens.indices.contains($0 + d) } ?? false }
+    func mover(_ d: Int) { if let i = indice(), itens.indices.contains(i + d) { itens.swapAt(i, i + d) } }
 }
 
 /// Resultado do "Testar": ok (verde) com o resumo, ou o erro e a dica do que fazer.

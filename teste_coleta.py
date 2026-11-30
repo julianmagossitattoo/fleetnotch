@@ -505,3 +505,24 @@ coleta.SCFG['dropbox'] = {'ligado': True, 'pasta': os.path.join(_db, 'nao-existe
 d = coleta.dropbox(agora, True)
 assert d['pasta'] is False and d['backups'][0]['existe'] is False and not d['backups'][0]['atrasado'], d
 print('ok dropbox raiz')
+# Dropbox num disco externo desmontado: diz qual disco, sem acusar atraso
+coleta.SCFG['dropbox'] = {'ligado': True, 'pasta': '/Volumes/DiscoQueNaoExiste/Dropbox', 'backups': [{'nome': 'VPS', 'caminho': 'vps', 'horas': 1}]}
+d = coleta.dropbox(agora, False)
+assert (d['pasta'], d['disco'], d['backups'][0]['existe'], d['backups'][0]['atrasado']) == (False, 'DiscoQueNaoExiste', False, False), d
+coleta.SCFG['dropbox'] = {'ligado': True, 'pasta': os.path.join(_db, 'nao-existe'), 'backups': []}
+assert coleta.dropbox(agora, True)['disco'] is None
+print('ok dropbox disco')
+# volume montado com a pasta faltando: não é "disco desconectado"; o resumo lista também backup sem pasta e vazio
+_vol = next((v for v in os.listdir('/Volumes') if os.path.isdir('/Volumes/' + v)), None)
+if _vol:
+    coleta.SCFG['dropbox'] = {'ligado': True, 'pasta': f'/Volumes/{_vol}/PastaQueNaoExiste-fleetnotch', 'backups': []}
+    assert coleta.dropbox(agora, True)['disco'] is None
+os.makedirs(os.path.join(_db, 'vazia'), exist_ok=True)
+coleta.SCFG['dropbox'] = {'ligado': True, 'pasta': _db, 'backups': [{'nome': 'V', 'caminho': 'vps', 'horas': 0}, {'nome': 'S', 'caminho': 'sumiu', 'horas': 0},
+                                                                   {'nome': 'Z', 'caminho': 'vazia', 'horas': 0}]}
+_run_s, coleta.run = coleta.run, lambda *a, **k: (1, '', '')  # nada rodando (pgrep vazio): o card mostra o estado parado
+_drive_s, coleta.drive = coleta.drive, lambda agora, app: None
+_s = coleta.sincronizacao(agora)
+coleta.run, coleta.drive = _run_s, _drive_s
+assert _s['atividade'].startswith('Dropbox fechado · V há ') and _s['atividade'].endswith(' · S pasta não achada · Z vazia'), _s['atividade']
+print('ok dropbox resumo')

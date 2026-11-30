@@ -804,7 +804,6 @@
   "Dropbox: {0} sem backup há {1}": "Dropbox: {0} no backup for {1}",
   "Dropbox: {0} vazio": "Dropbox: {0} empty",
   "Dropbox fechado": "Dropbox closed",
-  "Dropbox · último backup há {0}": "Dropbox · last backup {0} ago",
   "Logo e % das IAs (sai do notch)": "AI logos and % (leaves the notch)",
   "Uso das IAs": "AI usage",
   "Nenhuma conta de IA nos Ajustes": "No AI account in Settings",
@@ -815,5 +814,10 @@
   "não encontrado": "not found",
   "Não precisa de login: o FleetNotch lê a pasta que o app do Dropbox já sincroniza neste Mac, só o nome e a data do item mais novo de cada pasta. Com o app do Dropbox fechado, a pasta para no tempo e atraso não é acusado.": "No sign-in needed: FleetNotch reads the folder the Dropbox app already syncs on this Mac, only the name and date of the newest item in each folder. With the Dropbox app closed the folder stops updating, so delays aren't flagged.",
   "Pastas de backup": "Backup folders",
-  "Nome, pasta dentro do Dropbox e horas: sem item novo há mais que isso, o notch acusa (0 = nunca).": "Name, folder inside Dropbox and hours: with nothing new for longer than that, the notch flags it (0 = never)."
+  "Nome, pasta dentro do Dropbox e horas: sem item novo há mais que isso, o notch acusa (0 = nunca).": "Name, folder inside Dropbox and hours: with nothing new for longer than that, the notch flags it (0 = never).",
+  "Subir": "Move up",
+  "Descer": "Move down",
+  "Dropbox: disco {0} desconectado": "Dropbox: disk {0} disconnected",
+  "Dropbox: pasta não achada": "Dropbox: folder not found",
+  "disco {0} desconectado": "disk {0} disconnected"
 }
