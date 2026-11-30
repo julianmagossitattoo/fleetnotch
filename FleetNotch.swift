@@ -181,9 +181,11 @@ struct Rclone: Decodable, Equatable {
     let pid: Int; let cmd: String; let origem: String; let destino: String; let ha: String; let arquivos: [String]; let nAbertos: Int; let progresso: Progresso?
 }
 struct Backup: Decodable, Equatable { let nome: String; let estado: String; let saida: Int?; let horario: String?; let ultimo: Quando?; let linha: String }
+struct BackupDropbox: Decodable, Equatable { let id: String; let nome: String; let existe: Bool; let ultimo: Quando?; let atrasado: Bool }
+struct DropboxSinc: Decodable, Equatable { let app: Bool; let pasta: Bool; var disco: String? = nil; let backups: [BackupDropbox] }
 struct Sinc: Decodable, Equatable {
     let ativo: Bool; let seta: String?; let nivel: Int; let resumo: String; let problema: String?; let atividade: String?
-    let drive: DriveSinc?; let rclone: [Rclone]; let backups: [Backup]
+    let drive: DriveSinc?; var dropbox: DropboxSinc? = nil; let rclone: [Rclone]; let backups: [Backup]
 }
 struct Maquina: Decodable {
     let titulo: String; let linhas: [String]; let nivel: Int; let nome: String?; let curto: String?; let modelo: String?; let card: [String]?
@@ -194,6 +196,10 @@ struct Maquina: Decodable {
 struct Conta: Decodable {
     let id: String?; let rotulo: String; let pct: Int; let nivel: Int; let card: [String]; let janela: String?; let reset: String?; let limite: Bool?
     let ferramenta: String?; let app: String?; let semFonte: Bool?; let semLogin: Bool?
+    var janelas: [String: Int]? = nil  // % de cada janela ("5h", "semana"), pras laterais do notch
+    var plano: String? = nil           // ferramenta sem % (Cursor): o plano
+    var resets: [String: String]? = nil  // quando cada janela volta ("seg 00:00"), pro painel da barra
+    var visto: String? = nil             // há quanto tempo o dado de uso foi lido
 }
 struct Estado: Decodable {
     let barra: String; let pico: String?; let atualizado: String?; let painel: String?
@@ -953,7 +959,7 @@ struct Mostrador: View {
                          ((o.automacoes ?? 0) == 1 ? t("{0} automação", 1) : t("{0} automações", o.automacoes ?? 0)), t("clique abre o Orca")].joined(separator: "  ·  "),
                         (o.esperando ?? 0) > 0 ? Paleta.ciano : Paleta.secundario)
             }
-            if h == "sinc", e.sincronizacao != nil { return (t("Drive, rclone e backups") + "  ·  " + t("clique pra ver tudo"), Paleta.secundario) }
+            if h == "sinc", e.sincronizacao != nil { return (t("Drive, Dropbox, rclone e backups") + "  ·  " + t("clique pra ver tudo"), Paleta.secundario) }
             if h.hasPrefix("conta:"), let c = contas.first(where: { "conta:" + $0.rotulo == h }) {
                 if c.semLogin == true {
                     let orca = FileManager.default.fileExists(atPath: "/Applications/Orca.app") ? "  ·  " + t("clique pra entrar pelo Orca") : ""
@@ -1530,6 +1536,20 @@ struct PaginaSinc: View {
                             }
                         } else {
                             Text(t("Google Drive não está neste Mac")).font(.system(size: 12)).foregroundStyle(Paleta.terciario)
+                        }
+                    }
+                    if let db = s.dropbox {
+                        Secao("Dropbox") {
+                            Linha(t("Estado"), !db.pasta ? db.disco.map { t("disco {0} desconectado", $0) } ?? t("pasta não achada") : db.app ? t("aberto") : t("fechado"), cor: db.app && db.pasta ? nil : Paleta.ambar)
+                            if db.backups.isEmpty { Text(t("Nenhuma pasta de backup nos Ajustes")).font(.system(size: 12)).foregroundStyle(Paleta.terciario) }
+                            ForEach(Array(db.backups.enumerated()), id: \.offset) { _, b in  // offset: id repetido (config à mão) não quebra a lista
+                                Linha(b.nome, !b.existe ? t("pasta não achada") : b.ultimo.map { t("há {0}", $0.ha) } ?? t("vazia"),
+                                      cor: b.atrasado || !b.existe ? Paleta.ambar : nil)
+                            }
+                            if !db.app && db.pasta {
+                                Text(t("Com o Dropbox fechado, a pasta local para no tempo: atraso não é acusado.")).font(.system(size: 11))
+                                    .foregroundStyle(Paleta.terciario).fixedSize(horizontal: false, vertical: true)
+                            }
                         }
                     }
                 }.frame(width: 236, alignment: .leading)
@@ -2716,7 +2736,8 @@ final class NotchView: NSView {
             indicadores.addSublayer(c)
             pontos.append(c)
         }
-        let contas = (cfg.modulos.ia ? e.contas ?? [] : []).filter { !so || $0.nivel >= 1 }
+        // com o uso das IAs na barra de menus (logo e %), elas saem do notch
+        let contas = (cfg.modulos.ia && !iaNaBarra ? e.contas ?? [] : []).filter { !so || $0.nivel >= 1 }
         while aneis.count < contas.count {
             let r: CGFloat = 4.5, caminho = CGPath(ellipseIn: CGRect(x: 0, y: 0, width: 2 * r, height: 2 * r), transform: nil)
             let trilho = CAShapeLayer(), arco = CAShapeLayer()
@@ -3052,7 +3073,9 @@ final class Ilha {
         host.movimento = { [weak self] p in self?.passou(p) }
         jGaveta.contentView = host
         jGaveta.ignoresMouseEvents = true
-        assinatura = modelo.$estado.combineLatest(cfg.$c).receive(on: DispatchQueue.main).sink { [weak nv] e, c in nv?.atualizar(e, cfg: c) }
+        // UserDefaults: trocar o modo da barra (barraTexto) tira ou devolve as contas do notch na hora, sem esperar o coletor
+        let preferencias = NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).map { _ in () }.prepend(())
+        assinatura = modelo.$estado.combineLatest(cfg.$c, preferencias).receive(on: DispatchQueue.main).sink { [weak nv] e, c, _ in nv?.atualizar(e, cfg: c) }
         posicionar()
         jNotch.orderFrontRegardless()
         // presença: ao voltar de oclusão/desbloqueio/despertar/troca de Space, reafirma o notch na frente (sem recriar)
@@ -3473,9 +3496,54 @@ var telaComNotch: Bool { (NSScreen.screens.first?.safeAreaInsets.top ?? 0) > 0 }
 /// O texto do item da barra: monocromático como os itens da Apple (símbolo + o Mac mais exigido; ⚠︎ em texto, sem emoji
 /// colorido). Em Mac com notch, no automático, só o símbolo: com texto o item não cabia e sumia (MacBook Air com a barra cheia).
 func rotuloBarra(_ e: Estado) -> String {
-    let modo = UserDefaults.standard.string(forKey: "barraTexto") ?? "auto"  // auto | texto | icone
+    let modo = UserDefaults.standard.string(forKey: "barraTexto") ?? "ia"  // ia | auto | texto | icone
     let soIcone = modo == "icone" || (modo == "auto" && telaComNotch)
     return soIcone ? "" : " " + (e.pico ?? "…").replacingOccurrences(of: "⚠️", with: "⚠︎")
+}
+
+/// Barra de menus no modo das IAs (o padrão): o uso delas fica no item da barra, e por isso sai do notch.
+var iaNaBarra: Bool { (UserDefaults.standard.string(forKey: "barraTexto") ?? "ia") == "ia" }
+
+/// O item da barra no modo das IAs, desenhado como imagem: o logo de cada conta e, ao lado, o % de cada janela empilhado
+/// ("5h 31%" em cima, "7d 50%" embaixo); com uma janela só, uma linha maior; sem %, o plano ou "—". Cada linha fica
+/// âmbar/vermelho pelo limite de IA dos Ajustes. Empilhado, cada IA ocupa ~55 pt: cabe até ao lado do notch.
+/// Sem conta nenhuma: nil, e o item volta ao Mac mais exigido.
+func rotuloIA(_ e: Estado, limites: [Int]) -> NSImage? {
+    let contas = e.contas ?? []
+    guard iaNaBarra, !contas.isEmpty else { return nil }
+    let alto = NSStatusBar.system.thickness
+    let grande = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular), pequena = NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .medium)
+    func cor(_ p: Int) -> NSColor {
+        limites.count == 2 && p >= limites[1] ? Paleta.nsVermelho : limites.count == 2 && p >= limites[0] ? Paleta.nsAmbar : .labelColor
+    }
+    var pecas: [(logo: NSImage?, linhas: [(String, NSColor)], largura: CGFloat)] = []
+    for c in contas {
+        let j = c.janelas ?? [:]
+        let linhas: [(String, NSColor)] = c.semLogin == true ? [(t("sem login"), .secondaryLabelColor)]
+            : j.isEmpty ? [(c.plano.map { $0.replacingOccurrences(of: "_", with: " ").capitalized } ?? "—", .secondaryLabelColor)]
+            : [("5h", j["5h"]), ("7d", j["semana"])].compactMap { k, v in v.map { ("\(k) \($0)%", cor($0)) } }
+        let f = linhas.count > 1 ? pequena : grande
+        let w = linhas.map { NSAttributedString(string: $0.0, attributes: [.font: f]).size().width }.max() ?? 0
+        let logo = c.app.map(iconeApp)
+        pecas.append((logo, linhas, (logo == nil ? 0 : 20) + ceil(w)))
+    }
+    let total = pecas.reduce(0) { $0 + $1.largura } + CGFloat(max(pecas.count - 1, 0)) * 10
+    let img = NSImage(size: NSSize(width: total, height: alto), flipped: false) { _ in
+        var x: CGFloat = 0
+        for p in pecas {
+            if let l = p.logo { l.draw(in: NSRect(x: x, y: ((alto - 16) / 2).rounded(), width: 16, height: 16)); x += 20 }
+            let f = p.linhas.count > 1 ? pequena : grande, h = ceil(f.ascender - f.descender)
+            var y = ((alto - h * CGFloat(p.linhas.count)) / 2).rounded() + h * CGFloat(p.linhas.count - 1)  // de cima pra baixo
+            for (s, c) in p.linhas {
+                NSAttributedString(string: s, attributes: [.font: f, .foregroundColor: c]).draw(at: NSPoint(x: x, y: y))
+                y -= h
+            }
+            x += p.largura - (p.logo == nil ? 0 : 20) + 10
+        }
+        return true
+    }
+    img.isTemplate = false
+    return img
 }
 
 #if !TESTE  // teste/config.sh compila o app com -D TESTE e o @main dele

@@ -25,6 +25,30 @@ print('ok card')
 import coleta, pergunta
 pergunta.logado = lambda prov, perfil=None: True  # o teste de login de verdade chama o CLI; aqui todo mundo está logado
 pergunta.anotado = lambda prov, perfil=None: 0      # e nenhuma pergunta viu token vencido
+import time
+# /usage do Claude Code: o parser com o texto real; e nos testes de conta o CLI de verdade nunca roda
+_usage = ('You are currently using your subscription\n\nCurrent session: 57% used · resets Nov 29 at 8:40pm (America/Sao_Paulo)\n'
+          'Current week (all models): 83% used · resets Nov 30 at 12am (America/Sao_Paulo)\n')
+_ag = 1795990000  # 29/11/2026 ~17h em São Paulo
+_u = coleta.le_usage(_usage, _ag)
+assert (_u['five_hour'][0], _u['seven_day'][0]) == (57.0, 83.0), _u
+assert time.strftime('%d/%m %H:%M', time.gmtime(_u['five_hour'][1])) == '29/11 23:40' and time.strftime('%d/%m %H:%M', time.gmtime(_u['seven_day'][1])) == '30/11 03:00', _u
+assert coleta._reset_claude('Jan 2 at 9am (America/Sao_Paulo)', _ag) > _ag + 30 * 86400  # virada do ano: o próximo janeiro
+assert coleta.le_usage('Current session: 5% used · resets amanhã', _ag)['five_hour'] == (5.0, _ag + 3600)  # data ilegível: 1 h
+assert coleta.le_usage('nada aqui', _ag) == {}
+import json as _j, threading as _th
+_run, _cl = pergunta.run_env, pergunta._cli
+pergunta._cli = lambda n: '/nao/existe/claude'
+pergunta.run_env = lambda *a, **k: (_th.Event().wait(0.3), (0, _j.dumps({'result': _usage}), ''))[1]  # CLI lento: 0,3 s
+_t0 = time.time()
+assert coleta.janela_claude_cli('', time.time()) == (None, {}) and time.time() - _t0 < 0.1  # o ciclo não espera o CLI
+for _x in _th.enumerate():
+    if _x is not _th.current_thread() and _x.daemon:
+        _x.join(2)
+assert coleta.janela_claude_cli('', time.time())[1]['seven_day'][0] == 83.0  # a thread terminou: o próximo ciclo já tem o uso
+pergunta.run_env, pergunta._cli = _run, _cl
+coleta.janela_claude_cli = lambda perfil, agora: (None, {})
+print('ok /usage')
 agora = 1_000_000
 # anel do Claude sem Orca: o statusline.py grava, o coletor lê do ~/.claude (conta com perfil vazio)
 import os, statusline, tempfile, time
@@ -433,3 +457,72 @@ assert modelos.nome('gpt-6.1-terra') == 'GPT-6.1 Terra' and modelos.nome('claude
 assert modelos.preco('claude-opus-5-5', modelos.PRECOS)['entrada'] == 4 and modelos.preco('claude-opus-5', modelos.PRECOS)['entrada'] == 5
 assert modelos.demo()['janelas']['7d']['custo'] > 0
 print('ok modelos')
+
+# Grok Bot (cache semanal do app, nome do arquivo em base32), Cursor (só o plano), % por janela e Dropbox
+import base64 as _b64, json as _json, sqlite3 as _sq
+pergunta.logado = lambda prov, perfil=None: True
+pergunta.anotado = lambda prov, perfil=None: 0
+agora = 1_000_000
+coleta.GROK = tempfile.mkdtemp()
+assert coleta.janela_grok() == (None, {})
+_nome = _b64.b32encode(b'sand.client.slice.account.grok%7Cuser_X.weekly-usage.cache').decode().rstrip('=').lower()
+_json.dump({'value': {'reading': {'usage': {'percentUsed': 15.1, 'nextResetMs': (agora + 86400) * 1000}, 'readAtMs': (agora - 60) * 1000}}},
+           open(os.path.join(coleta.GROK, _nome + '.blob'), 'w'))
+open(os.path.join(coleta.GROK, 'lixo.blob'), 'w').write('{}')  # outro arquivo do cache: ignorado
+assert coleta.janela_grok() == (agora - 60, {'seven_day': (15.1, agora + 86400)})
+g = coleta.conta({'nome': 'Grok', 'fonte': 'grok-bot'}, agora)
+assert (g['pct'], g['janela'], g['janelas']) == (15, 'semana', {'semana': 15}), g
+coleta.janela_claude = lambda perfil: (agora, {'five_hour': (23.4, agora + 60), 'seven_day': (45, agora + 3600)})
+assert coleta.conta({'nome': 'C', 'fonte': 'claude-perfil'}, agora)['janelas'] == {'5h': 23, 'semana': 45}
+coleta.CURSOR_DB = os.path.join(tempfile.mkdtemp(), 'state vscdb')  # espaço no caminho: a URI precisa escapar
+assert coleta.plano_cursor() is None and coleta.conta({'nome': 'Cursor', 'fonte': 'cursor'}, agora)['card'] == ['sem dado de uso']
+_c = _sq.connect(coleta.CURSOR_DB); _c.execute('create table ItemTable (key text, value text)')
+_c.execute("insert into ItemTable values ('cursorAuth/stripeMembershipType', 'pro')"); _c.commit(); _c.close()
+cu = coleta.conta({'nome': 'Cursor', 'fonte': 'cursor'}, agora)
+assert (cu['card'], cu['semFonte'], cu['nivel'], cu['plano']) == (['plano pro', 'sem dado de uso'], True, -1, 'pro'), cu
+print('ok grok/cursor')
+_db = tempfile.mkdtemp()
+os.makedirs(os.path.join(_db, 'vps')); os.makedirs(os.path.join(_db, 'kayru'))
+open(os.path.join(_db, 'vps', 'b1'), 'w').close(); os.utime(os.path.join(_db, 'vps', 'b1'), (agora - 3600, agora - 3600))
+open(os.path.join(_db, 'kayru', 'k1'), 'w').close(); os.utime(os.path.join(_db, 'kayru', 'k1'), (agora - 10 * 3600, agora - 10 * 3600))
+open(os.path.join(_db, 'kayru', 'Icon\r'), 'w').close()  # o ícone da pasta (mtime de agora) não conta como backup
+coleta.SCFG['dropbox'] = {'ligado': True, 'pasta': _db, 'backups': [{'nome': 'VPS', 'caminho': 'vps', 'horas': 192},
+                                                                    {'nome': 'Kayru', 'caminho': 'kayru', 'horas': 3},
+                                                                    {'nome': 'Sumiu', 'caminho': 'nao-existe', 'horas': 1}]}
+d = coleta.dropbox(agora, True)
+assert [(b['nome'], b['existe'], b['atrasado'], b['ultimo']['ha'] if b['ultimo'] else None) for b in d['backups']] == \
+    [('VPS', True, False, '1h 0min'), ('Kayru', True, True, '10h 0min'), ('Sumiu', False, False, None)], d
+assert not any(b['atrasado'] for b in coleta.dropbox(agora, False)['backups'])  # Dropbox fechado: pasta parada no tempo, não acusa
+coleta.SCFG['dropbox'] = {'ligado': False}
+assert coleta.dropbox(agora, True) is None
+print('ok dropbox')
+# Dropbox: caminho fora da raiz (.., absoluto) não é lido; raiz inválida não lê nada; horas negativas = nunca acusa
+coleta.SCFG['dropbox'] = {'ligado': True, 'pasta': _db, 'backups': [{'nome': 'Fora', 'caminho': '../', 'horas': 1},
+                                                                    {'nome': 'Abs', 'caminho': '/tmp', 'horas': 1},
+                                                                    {'nome': 'Neg', 'caminho': 'kayru', 'horas': -1}]}
+assert [(b['existe'], b['atrasado']) for b in coleta.dropbox(agora, True)['backups']] == [(False, False), (False, False), (True, False)]
+coleta.SCFG['dropbox'] = {'ligado': True, 'pasta': os.path.join(_db, 'nao-existe'), 'backups': [{'nome': 'K', 'caminho': 'kayru', 'horas': 1}]}
+d = coleta.dropbox(agora, True)
+assert d['pasta'] is False and d['backups'][0]['existe'] is False and not d['backups'][0]['atrasado'], d
+print('ok dropbox raiz')
+# Dropbox num disco externo desmontado: diz qual disco, sem acusar atraso
+coleta.SCFG['dropbox'] = {'ligado': True, 'pasta': '/Volumes/DiscoQueNaoExiste/Dropbox', 'backups': [{'nome': 'VPS', 'caminho': 'vps', 'horas': 1}]}
+d = coleta.dropbox(agora, False)
+assert (d['pasta'], d['disco'], d['backups'][0]['existe'], d['backups'][0]['atrasado']) == (False, 'DiscoQueNaoExiste', False, False), d
+coleta.SCFG['dropbox'] = {'ligado': True, 'pasta': os.path.join(_db, 'nao-existe'), 'backups': []}
+assert coleta.dropbox(agora, True)['disco'] is None
+print('ok dropbox disco')
+# volume montado com a pasta faltando: não é "disco desconectado"; o resumo lista também backup sem pasta e vazio
+_vol = next((v for v in os.listdir('/Volumes') if os.path.isdir('/Volumes/' + v)), None)
+if _vol:
+    coleta.SCFG['dropbox'] = {'ligado': True, 'pasta': f'/Volumes/{_vol}/PastaQueNaoExiste-fleetnotch', 'backups': []}
+    assert coleta.dropbox(agora, True)['disco'] is None
+os.makedirs(os.path.join(_db, 'vazia'), exist_ok=True)
+coleta.SCFG['dropbox'] = {'ligado': True, 'pasta': _db, 'backups': [{'nome': 'V', 'caminho': 'vps', 'horas': 0}, {'nome': 'S', 'caminho': 'sumiu', 'horas': 0},
+                                                                   {'nome': 'Z', 'caminho': 'vazia', 'horas': 0}]}
+_run_s, coleta.run = coleta.run, lambda *a, **k: (1, '', '')  # nada rodando (pgrep vazio): o card mostra o estado parado
+_drive_s, coleta.drive = coleta.drive, lambda agora, app: None
+_s = coleta.sincronizacao(agora)
+coleta.run, coleta.drive = _run_s, _drive_s
+assert _s['atividade'].startswith('Dropbox fechado · V há ') and _s['atividade'].endswith(' · S pasta não achada · Z vazia'), _s['atividade']
+print('ok dropbox resumo')

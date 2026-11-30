@@ -533,15 +533,12 @@ struct PainelBarra: View {
     let app: AppDelegate
     @Environment(\.openSettings) private var abrirAjustes
     var body: some View {
-        let e = m.estado, leve = cfg.c.visual.modo == "light"
-        let on = (cfg.c.modulos.macs ? e.maquinas : []).filter { $0.medidas != nil }, off = (cfg.c.modulos.macs ? e.maquinas : []).filter { $0.medidas == nil }
-        let contas = cfg.c.modulos.ia ? e.contas ?? [] : [], a = atencao(e)
-        VStack(alignment: .leading, spacing: 14) {
+        let e = m.estado, contas = cfg.c.modulos.ia ? e.contas ?? [] : []
+        let lim = cfg.c.aparencia.limites["ia"] ?? [80, 95]
+        VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
-                Circle().fill(a.first.map { Paleta.estado($0.nivel) } ?? Color.green.opacity(0.85)).frame(width: 9, height: 9)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(a.isEmpty ? t("Tudo em ordem") : a.count == 1 ? t("1 coisa pede atenção") : t("{0} coisas pedem atenção", a.count))
-                        .font(.system(size: 13, weight: .semibold))
+                    Text(t("Uso das IAs")).font(.system(size: 13, weight: .semibold))
                     Text(t("Atualizado às {0}", e.atualizado ?? "—") + (cfg.c.demo ? " · " + t("demonstração") : ""))
                         .font(.system(size: 11)).foregroundStyle(.secondary)
                 }
@@ -549,44 +546,11 @@ struct PainelBarra: View {
                 Button { abrir() } label: { Image(systemName: "rectangle.topthird.inset.filled").font(.system(size: 14)) }
                     .buttonStyle(.borderless).help(t("Abrir a ilha") + " (⌘O)").keyboardShortcut("o")
             }
-            if !on.isEmpty || !off.isEmpty {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: leve ? 5 : 4), alignment: .leading, spacing: 10) {
-                    ForEach(on, id: \.nome) { q in
-                        Button { abrir("mac:" + (q.nome ?? "")) } label: { MiniMac(q: q, leve: leve) }.buttonStyle(.plain).help(dica(q))
-                    }
-                    ForEach(off, id: \.nome) { q in MiniMac(q: q, leve: leve).opacity(0.45).help(t("{0} offline", q.nome ?? "")) }
-                }
+            // só as IAs, uma embaixo da outra: o painel cresce com elas
+            if contas.isEmpty {
+                Text(t("Nenhuma conta de IA nos Ajustes")).font(.system(size: 12)).foregroundStyle(.secondary)
             }
-            if !contas.isEmpty {
-                HStack(spacing: 12) {
-                    ForEach(contas, id: \.rotulo) { c in
-                        Button { abrir("conta:" + (c.id ?? c.rotulo)) } label: {
-                            VStack(spacing: 3) {
-                                ZStack {
-                                    Circle().fill(Color.black)
-                                    Anel(valor: c.nivel < 0 ? 0 : c.pct, cor: Paleta.corConta(c), diametro: 34, linha: 3)
-                                    Logo(c: c, tamanho: 17)
-                                }.frame(width: 38, height: 38)
-                                if !leve {
-                                    Text(c.semLogin == true ? t("sem login") : c.nivel < 0 ? "—" : "\(c.pct)%").font(.system(size: 10, weight: .semibold, design: .rounded).monospacedDigit())
-                                        .foregroundStyle(c.nivel >= 1 ? Paleta.estado(c.nivel) : .secondary)
-                                }
-                            }
-                        }.buttonStyle(.plain).help(dica(c))
-                    }
-                    Spacer(minLength: 0)
-                }
-            }
-            if !leve && !a.isEmpty {
-                VStack(alignment: .leading, spacing: 5) {
-                    ForEach(Array(a.prefix(4).enumerated()), id: \.offset) { _, x in
-                        HStack(spacing: 7) {
-                            Circle().fill(Paleta.estado(x.nivel)).frame(width: 6, height: 6)
-                            Text(x.texto).font(.system(size: 12)).lineLimit(1).truncationMode(.middle)
-                        }
-                    }
-                }
-            }
+            ForEach(Array(contas.enumerated()), id: \.offset) { _, c in CardIA(c: c, limites: lim) }
             Divider()
             HStack(spacing: 4) {
                 if let u = e.painel, let url = URL(string: u) {
@@ -599,18 +563,63 @@ struct PainelBarra: View {
             }
         }
         .padding(14)
-        .frame(width: leve ? 300 : 340)
+        .frame(width: 340)
         .background(MaterialMenu().clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous)))
     }
 
-    /// Fora do body: inline, o type-checker do Swift das Command Line Tools mais antigas estourava o tempo.
-    func dica(_ q: Maquina) -> String {
-        let nums: [String] = Paleta.v.metricas.map { (k: String) -> String in nomeMetrica(k) + " " + (q.medidas?.texto(k) ?? "") }
-        return (q.nome ?? "") + "  ·  " + nums.joined(separator: "  ")
-    }
-    func dica(_ c: Conta) -> String { [c.rotulo, c.ferramenta ?? "", c.nivel < 0 ? c.card.joined(separator: " · ") : usoJanela(c)].joined(separator: " · ") }
     func fechar() { app.itemBarra?.fechar() }
     func abrir(_ pagina: String? = nil) { fechar(); app.abrirPagina(pagina) }
+}
+
+/// Uma IA no painel da barra: logo e nome; uma barra por janela (a sessão de 5 h e a semana) com o %, a cor do limite de
+/// IA dos Ajustes e quando volta; sem %, o plano ou o motivo (sem login, sem dado).
+struct CardIA: View {
+    let c: Conta, limites: [Int]
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 9) {
+                Logo(c: c, tamanho: 24)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(c.rotulo).font(.system(size: 13, weight: .semibold))
+                    if let f = c.ferramenta, f != c.rotulo { Text(f).font(.system(size: 11)).foregroundStyle(.secondary) }
+                }
+                Spacer(minLength: 4)
+                if c.limite == true { Text(t("NO LIMITE")).font(.system(size: 10, weight: .bold)).foregroundStyle(Paleta.estado(2)) }
+            }
+            let j = c.janelas ?? [:]
+            if c.semLogin == true {
+                Text(t("sem login")).font(.system(size: 12)).foregroundStyle(.secondary)
+            } else if j.isEmpty {
+                Text(c.plano.map { t("plano {0}", $0.replacingOccurrences(of: "_", with: " ").capitalized) + " · " + t("sem dado de uso") } ?? c.card.joined(separator: " · "))
+                    .font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else {
+                ForEach(["5h", "semana"].filter { j[$0] != nil }, id: \.self) { k in janela(k, j[k] ?? 0) }
+                if let v = c.visto { Text(t("visto há {0}", v)).font(.system(size: 10.5)).foregroundStyle(.tertiary) }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.06)))
+    }
+
+    func janela(_ k: String, _ p: Int) -> some View {
+        let n = limites.count == 2 ? (p >= limites[1] ? 2 : p >= limites[0] ? 1 : 0) : 0
+        let cor: Color = n >= 1 ? Paleta.estado(n) : .accentColor
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(k == "5h" ? t("Sessão (5 h)") : t("Semana")).font(.system(size: 12))
+                Spacer()
+                Text("\(p)%").font(.system(size: 12, weight: .semibold).monospacedDigit()).foregroundStyle(n >= 1 ? cor : .primary)
+            }
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.primary.opacity(0.1))
+                    Capsule().fill(cor).frame(width: g.size.width * CGFloat(min(max(p, 0), 100)) / 100)
+                }
+            }.frame(height: 5)
+            if let r = c.resets?[k] { Text(t("volta {0}", r)).font(.system(size: 10.5)).foregroundStyle(.secondary) }
+        }
+    }
 }
 
 /// O material dos menus do sistema (vibrancy), que acompanha o claro/escuro e o Aumentar contraste.
@@ -650,12 +659,36 @@ final class ItemBarra: NSObject {
             b.action = #selector(clique)
         }
         obs = [app.modelo.$estado.receive(on: DispatchQueue.main).sink { [weak self] e in
-                   self?.item.button?.title = rotuloBarra(e)
+                   self?.pintar(e)
                    DispatchQueue.main.async { self?.ajustar() }  // aberto: o tamanho acompanha o conteúdo (linha de atenção nova…)
                },
                app.cfg.$c.receive(on: DispatchQueue.main).sink { [weak self] _ in DispatchQueue.main.async { self?.ajustar() } },
                NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).receive(on: DispatchQueue.main)
-                   .sink { [weak self, weak app] _ in if let e = app?.modelo.estado { self?.item.button?.title = rotuloBarra(e) } }]
+                   .sink { [weak self, weak app] _ in if let e = app?.modelo.estado { self?.pintar(e) } }]
+    }
+
+    /// Modo das IAs: logo e % de cada uma no lugar do símbolo e do Mac mais exigido. Senão, o rótulo de sempre.
+    func pintar(_ e: Estado) {
+        guard let b = item.button else { return }
+        if let ia = rotuloIA(e, limites: app?.cfg.c.aparencia.limites["ia"] ?? [80, 95]) {
+            b.title = ""
+            b.image = ia
+            b.imagePosition = .imageOnly
+            // a imagem não fala: o VoiceOver (e o hover) leem o resumo, "Claude: 5h 82%, 7d 86% · Grok: 7d 15%"
+            let resumo = (e.contas ?? []).map { c in
+                c.rotulo + ": " + (c.semLogin == true ? t("sem login")
+                    : [("5h", c.janelas?["5h"]), ("7d", c.janelas?["semana"])].compactMap { k, v in v.map { "\(k) \($0)%" } }.joined(separator: ", ")
+                        .nilSeVazio ?? (c.plano ?? t("sem dado de uso")))
+            }.joined(separator: " · ")
+            b.setAccessibilityLabel(t("Uso das IAs") + " · " + resumo)
+            b.toolTip = resumo
+        } else {
+            b.image = NSImage(systemSymbolName: "gauge.with.dots.needle.33percent", accessibilityDescription: ConfigStore.nomeApp)
+            b.imagePosition = .imageLeading
+            b.title = rotuloBarra(e)
+            b.setAccessibilityLabel(nil)
+            b.toolTip = nil
+        }
     }
 
     @objc func clique() { painel.isVisible ? fechar() : abrir() }
@@ -711,28 +744,6 @@ struct BotaoBarra: View {
     init(_ titulo: String, _ simbolo: String, _ acao: @escaping () -> Void) { self.titulo = titulo; self.simbolo = simbolo; self.acao = acao }
     var body: some View {
         Button(action: acao) { Label(titulo, systemImage: simbolo).font(.system(size: 12)) }.buttonStyle(.borderless).controlSize(.small)
-    }
-}
-
-/// Um Mac no painel da barra: mostradorzinho preto (como uma complicação do Watch) com os anéis e o desenho do Mac.
-struct MiniMac: View {
-    var visual = Paleta.v  // o gosto como entrada: quem cria a view com a config nova muda a entrada, e ela redesenha
-    let q: Maquina, leve: Bool
-    var body: some View {
-        VStack(spacing: 4) {
-            ZStack {
-                Circle().fill(Color.black)
-                if let md = q.medidas { Aneis(md: md, nv: q.niveis, diametro: 46, linha: 3) }
-                IconeDispositivo(valor: q.modelo ?? "", tamanho: 20, prato: false)
-                if let a = q.alerta { Circle().fill(Paleta.estado(a.nivel)).frame(width: 9, height: 9).overlay(Circle().stroke(Color.black, lineWidth: 1.5)).offset(x: 18, y: -18) }
-            }.frame(width: 52, height: 52)
-            if !leve {
-                Text(q.curto ?? q.nome ?? "").font(.system(size: 10, weight: .medium)).lineLimit(1)
-                if let md = q.medidas {
-                    Text(Paleta.v.metricas.map { "\(md.valor($0))" }.joined(separator: " · ")).font(.system(size: 9).monospacedDigit()).foregroundStyle(.secondary)
-                }
-            }
-        }.frame(maxWidth: .infinity)
     }
 }
 

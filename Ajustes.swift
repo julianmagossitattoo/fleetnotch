@@ -37,7 +37,10 @@ struct CAgente: Codable, Identifiable, Equatable {
     var id = UUID().uuidString, nome = "", tipo = "hermes", home = "", perfil = "", rotulo = "", porta = 0, url = "", log = "", foto = ""
     var uazapiURL = "", instancias: [String: String] = [:], visivel = true
 }
-struct CSinc: Codable, Equatable { var agentes = "backup" }
+/// Pasta de backup dentro do Dropbox: `horas` = sem item novo há mais que isso, acusa (0 = nunca acusa).
+struct CBackupDropbox: Codable, Identifiable, Equatable { var id = UUID().uuidString, nome = "", caminho = "", horas = 0 }
+struct CDropbox: Codable, Equatable { var ligado = false, pasta = "", backups: [CBackupDropbox] = [] }
+struct CSinc: Codable, Equatable { var agentes = "backup", dropbox = CDropbox() }
 struct CModulos: Codable, Equatable {
     var macs = true, servidores = true, email = true, ia = true, agentes = true, sincronizacao = true, acoes = true, pergunta = true
     var orca = FileManager.default.fileExists(atPath: "/Applications/Orca.app")  // ligado só se o Orca estiver instalado
@@ -83,7 +86,8 @@ struct Config: Codable, Equatable {
         guard let arq = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return nil }
         func dic<T: Encodable>(_ v: T) -> [String: Any] { (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(v))) as? [String: Any] ?? [:] }
         let elementos = ["maquinas": dic(CMaquina()), "servidores": dic(CServidor()), "ia": dic(CIA()), "agentes": dic(CAgente()), "email.contas": dic(CEmailConta()),
-                         "precos": dic(CPreco()), "visual.presets": dic(CEstilo()), "visual.estilo.aneis": dic(CAnel()), "aneis": dic(CAnel())]
+                         "precos": dic(CPreco()), "visual.presets": dic(CEstilo()), "visual.estilo.aneis": dic(CAnel()), "aneis": dic(CAnel()),
+                         "sincronizacao.dropbox.backups": dic(CBackupDropbox())]
         func mesclar(_ p: [String: Any], _ a: [String: Any], _ caminho: String) -> [String: Any] {
             var r = p
             for (k, v) in a {
@@ -105,6 +109,7 @@ struct Config: Codable, Equatable {
         }
         unicos(&c.maquinas, \.id); unicos(&c.servidores, \.id); unicos(&c.ia, \.id); unicos(&c.agentes, \.id); unicos(&c.email.contas, \.id)
         unicos(&c.precos, \.id)
+        unicos(&c.sincronizacao.dropbox.backups, \.id)
         // bloco novo da gaveta (config de versão anterior não tem): entra no fim da ordem, desligado ou não conforme o módulo
         for b in CModulos().ordem where !c.modulos.ordem.contains(b) { c.modulos.ordem.append(b) }
         while c.visual.estilo.aneis.count < 3 { c.visual.estilo.aneis.append(CAnel()) }
@@ -258,6 +263,7 @@ struct AjustesView: View {
             AbaIA(store: store, a: a).tabItem { Label(t("IA"), systemImage: "sparkles") }.tag("ia")
             AbaAgentes(store: store, a: a).tabItem { Label(t("Agentes"), systemImage: "person.2.wave.2") }.tag("agentes")
             AbaCopiados(store: store, copiados: modelo.copiados).tabItem { Label(t("Copiados"), systemImage: "doc.on.clipboard") }.tag("copiados")
+            AbaBackups(store: store).tabItem { Label(t("Backups"), systemImage: "externaldrive.badge.icloud") }.tag("backups")
         }
         .frame(width: 780, height: 580)
         .onAppear {
@@ -326,9 +332,56 @@ struct AbaGeral: View {
     }
 }
 
+/// Backups que caem no Dropbox. Não tem login: o FleetNotch lê a pasta do Dropbox que o app dele já sincroniza neste Mac
+/// (só nome e data do item mais novo de cada pasta).
+struct AbaBackups: View {
+    @ObservedObject var store: ConfigStore
+    var body: some View {
+        let d = $store.c.sincronizacao.dropbox, achada = AbaBackups.pastaDropbox()
+        Form {
+            Section {
+                Toggle(t("Acompanhar backups no Dropbox"), isOn: d.ligado)
+                LabeledContent(t("Dropbox neste Mac")) {
+                    Text(achada.map { $0.replacingOccurrences(of: NSHomeDirectory(), with: "~") } ?? t("não encontrado")).foregroundStyle(achada == nil ? .orange : .secondary)
+                        .textSelection(.enabled)
+                }
+            } header: { Text(verbatim: "Dropbox") } footer: {
+                Text(t("Não precisa de login: o FleetNotch lê a pasta que o app do Dropbox já sincroniza neste Mac, só o nome e a data do item mais novo de cada pasta. Com o app do Dropbox fechado, a pasta para no tempo e atraso não é acusado."))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if store.c.sincronizacao.dropbox.ligado {
+                Section {
+                    TextField(t("Pasta do Dropbox"), text: d.pasta, prompt: Text(achada ?? t("automática")))
+                    ForEach(d.backups) { $b in
+                        let id = b.id
+                        HStack {
+                            TextField(t("Nome"), text: $b.nome, prompt: Text(t("Nome"))).frame(width: 90)
+                            TextField(t("Pasta"), text: $b.caminho, prompt: Text(verbatim: "vps_backup"))
+                            TextField(t("Horas"), value: Binding(get: { b.horas }, set: { b.horas = max(0, $0) }), format: .number).frame(width: 44)
+                            Button { store.c.sincronizacao.dropbox.backups.removeAll { $0.id == id } } label: { Image(systemName: "minus.circle") }
+                                .buttonStyle(.borderless).help(t("Remover"))
+                        }.labelsHidden()
+                    }
+                    Button(t("Adicionar pasta de backup")) { store.c.sincronizacao.dropbox.backups.append(CBackupDropbox()) }
+                } header: { Text(t("Pastas de backup")) } footer: {
+                    Text(t("Nome, pasta dentro do Dropbox e horas: sem item novo há mais que isso, o notch acusa (0 = nunca)."))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }.formStyle(.grouped)
+    }
+
+    /// A pasta local do Dropbox, do info.json que o app grava (conta pessoal; senão a de trabalho).
+    static func pastaDropbox() -> String? {
+        guard let d = try? Data(contentsOf: URL(fileURLWithPath: NSHomeDirectory() + "/.dropbox/info.json")),
+              let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return nil }
+        return ["personal", "business"].lazy.compactMap { (j[$0] as? [String: Any])?["path"] as? String }.first
+    }
+}
+
 struct AbaAparencia: View {
     @ObservedObject var store: ConfigStore
-    @AppStorage("barraTexto") private var barraTexto = "auto"
+    @AppStorage("barraTexto") private var barraTexto = "ia"
     var body: some View {
         Form {
             Section(t("Modo")) {
@@ -346,6 +399,7 @@ struct AbaAparencia: View {
             }
             Section {
                 Picker(t("Na barra de menus"), selection: $barraTexto) {
+                    Text(t("Logo e % das IAs (sai do notch)")).tag("ia")
                     Text(t("Automático")).tag("auto")
                     Text(t("Ícone e o Mac mais exigido")).tag("texto")
                     Text(t("Só o ícone")).tag("icone")
@@ -424,6 +478,9 @@ struct ListaDetalhe<Item: Identifiable & Equatable, Linha: View, Detalhe: View, 
                         guard let s = selecao, let i = itens.firstIndex(where: { $0.id == s }) else { return }
                         itens.remove(at: i); selecao = itens.isEmpty ? nil : itens[max(0, i - 1)].id
                     } label: { Image(systemName: "minus").frame(width: 24, height: 20) }.disabled(selecao == nil)
+                    // a ordem da lista é a ordem na tela (na aba IA, a dos logos na barra de menus); arrastar também reordena
+                    Button { mover(-1) } label: { Image(systemName: "chevron.up").frame(width: 24, height: 20) }.disabled(!podeMover(-1)).help(t("Subir"))
+                    Button { mover(1) } label: { Image(systemName: "chevron.down").frame(width: 24, height: 20) }.disabled(!podeMover(1)).help(t("Descer"))
                     mais()
                     Spacer()
                 }.buttonStyle(.borderless).padding(4)
@@ -438,6 +495,10 @@ struct ListaDetalhe<Item: Identifiable & Equatable, Linha: View, Detalhe: View, 
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
+
+    func indice() -> Int? { selecao.flatMap { s in itens.firstIndex { $0.id == s } } }
+    func podeMover(_ d: Int) -> Bool { indice().map { itens.indices.contains($0 + d) } ?? false }
+    func mover(_ d: Int) { if let i = indice(), itens.indices.contains(i + d) { itens.swapAt(i, i + d) } }
 }
 
 /// Resultado do "Testar": ok (verde) com o resumo, ou o erro e a dica do que fazer.
@@ -676,6 +737,8 @@ struct AbaIA: View {
                     Picker(t("De onde vem o uso"), selection: $c.fonte) {
                         Text(verbatim: "Claude Code").tag("claude-perfil")
                         Text(t("Codex (sessões)")).tag("codex-sessoes")
+                        Text(verbatim: "Grok Bot").tag("grok-bot")
+                        Text(t("Cursor (só o plano)")).tag("cursor")
                         Text(t("Sem fonte (só o logo)")).tag("")
                     }
                     if c.fonte == "claude-perfil" {
